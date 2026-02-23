@@ -6,7 +6,7 @@ Uses trained ML models to predict crimes and generate optimal patrol routes
 
 from fastapi import APIRouter, HTTPException, Query
 from prisma import Prisma, Json
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, date, timedelta
 import os
@@ -54,6 +54,8 @@ class PatrolRecommendation(BaseModel):
     route_coords: List[List[float]]
 
 class DayPredictionResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     date: str
     is_holiday: bool
     holiday_name: Optional[str]
@@ -116,13 +118,30 @@ class CrimePredictionEngine:
     def _load_models(self):
         """Load all ML artifacts"""
         try:
-            # Load best model (fallback to catboost)
-            self.model = joblib.load(os.path.join(MODELS_DIR, 'best_model.pkl'))
+            model_path = os.path.join(MODELS_DIR, 'best_model.pkl')
+            target_encoder_path = os.path.join(MODELS_DIR, 'target_encoder.pkl')
+            onehot_encoder_path = os.path.join(MODELS_DIR, 'onehot_encoder.pkl')
+            scaler_path = os.path.join(MODELS_DIR, 'scaler.pkl')
+
+            required_artifacts = [
+                model_path,
+                target_encoder_path,
+                onehot_encoder_path,
+                scaler_path,
+            ]
+
+            if not all(os.path.exists(path) for path in required_artifacts):
+                print("[INFO] ML artifacts not found in backend/models; prediction engine running in fallback mode")
+                self.model = None
+                return
+
+            # Load best model
+            self.model = joblib.load(model_path)
             
             # Load encoders
-            self.target_encoder = joblib.load(os.path.join(MODELS_DIR, 'target_encoder.pkl'))
-            self.onehot_encoder = joblib.load(os.path.join(MODELS_DIR, 'onehot_encoder.pkl'))
-            self.scaler = joblib.load(os.path.join(MODELS_DIR, 'scaler.pkl'))
+            self.target_encoder = joblib.load(target_encoder_path)
+            self.onehot_encoder = joblib.load(onehot_encoder_path)
+            self.scaler = joblib.load(scaler_path)
             
             # Load zone stats
             zone_stats_path = os.path.join(MODELS_DIR, 'zone_stats.json')
@@ -140,7 +159,7 @@ class CrimePredictionEngine:
             
             print("[OK] Crime prediction models loaded successfully")
         except Exception as e:
-            print(f"[WARN] Failed to load prediction models: {e}")
+            print(f"[INFO] Failed to initialize prediction models, using fallback mode: {e}")
             self.model = None
     
     def is_holiday(self, check_date: date) -> tuple:
