@@ -211,10 +211,10 @@ export default function OfficersManagement() {
                 <div className="text-xs">{o.email}</div>
                 <div className="text-xs">Badge: {o.badge || "-"}</div>
 
-                <span className={`text-xs px-2 py-1 rounded inline-block
-                  ${o.status === "ACTIVE" ? "bg-green-100 text-green-700"
-                    : o.status === "INVITED" ? "bg-yellow-100 text-yellow-700"
-                    : "bg-red-100 text-red-700"}`}>
+                <span className={`text-xs px-2 py-1 rounded border inline-block
+                  ${o.status === "ACTIVE" ? "bg-green-500/15 text-green-400 border-green-500/30"
+                    : o.status === "INVITED" ? "bg-yellow-500/15 text-yellow-400 border-yellow-500/30"
+                    : "bg-red-500/15 text-red-400 border-red-500/30"}`}>
                   {o.status}
                 </span>
               </CardContent>

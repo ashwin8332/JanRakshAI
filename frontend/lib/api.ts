@@ -147,3 +147,36 @@ export const predictionsAPI = {
   // Get prediction engine stats
   getStats: () => fetchAPI("/api/predictions/stats"),
 };
+
+// Crowd Density
+export const crowdAPI = {
+  getCurrentAll: () => fetchAPI("/api/crowd/zones/current"),
+  getStats: () => fetchAPI("/api/crowd/stats"),
+  getAlerts: () => fetchAPI("/api/crowd/alerts"),
+  getHeatmap: () => fetchAPI("/api/crowd/heatmap"),
+  getZoneForecast: (zoneId: string, date?: string) =>
+    fetchAPI(`/api/crowd/zone/${zoneId}/forecast${date ? `?date_str=${date}` : ""}`),
+  getZoneHistory: (zoneId: string, days = 7) =>
+    fetchAPI(`/api/crowd/zone/${zoneId}/history?days=${days}`),
+  submitReading: (zoneId: string, density: number, estimatedCount?: number, source = "manual") => {
+    const params = new URLSearchParams({ density_level: String(density), source });
+    if (estimatedCount !== undefined) params.append("estimated_count", String(estimatedCount));
+    return fetchAPI(`/api/crowd/zone/${zoneId}/reading?${params}`, { method: "POST" });
+  },
+};
+
+// Public Forms
+export const publicAPI = {
+  submitContact: (data: {
+    name: string; email: string; subject: string; message: string; phone?: string
+  }) => fetchAPI("/api/public/contact", { method: "POST", body: JSON.stringify(data) }),
+
+  submitAccessRequest: (data: {
+    name: string; email: string; organization: string; role: string; reason: string; phone?: string
+  }) => fetchAPI("/api/public/request", { method: "POST", body: JSON.stringify(data) }),
+
+  listContacts: (status?: string) =>
+    fetchAPI(`/api/public/contact${status ? `?status=${status}` : ""}`),
+  listAccessRequests: (status?: string) =>
+    fetchAPI(`/api/public/request${status ? `?status=${status}` : ""}`),
+};

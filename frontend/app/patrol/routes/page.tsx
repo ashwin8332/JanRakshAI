@@ -473,7 +473,7 @@ export default function PatrolRoute() {
             className="relative h-[400px] rounded-lg bg-muted overflow-hidden"
           >
             {/* Fallback if Google Maps not loaded */}
-            {!window.google && (
+            {(typeof window === 'undefined' || !window.google) && (
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="text-center">
                   <MapPin className="h-12 w-12 mx-auto text-muted-foreground mb-2" />

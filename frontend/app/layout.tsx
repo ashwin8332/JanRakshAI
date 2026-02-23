@@ -1,13 +1,14 @@
 import React from "react"
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
+import Script from 'next/script'
 import { Analytics } from '@vercel/analytics/next'
 import './globals.css'
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 export const metadata: Metadata = {
-  title: 'CityShield - Police Command Center',
+  title: 'JanRakshAI - Police Command Center',
   description: 'AI-Powered Crime Prediction & Patrol Management System',
   generator: 'v0.app',
   icons: {
@@ -37,19 +38,16 @@ export default function RootLayout({
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
 
   return (
-    <html lang="en">
-      <head>
-        {apiKey && (
-          <script
-            src={`https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=marker,visualization`}
-            async
-            defer
-          />
-        )}
-      </head>
+    <html lang="en" suppressHydrationWarning className="dark">
       <body className={`${inter.variable} font-sans antialiased`}>
         {children}
         <Analytics />
+        {apiKey && (
+          <Script
+            src={`https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=marker,visualization`}
+            strategy="afterInteractive"
+          />
+        )}
       </body>
     </html>
   )

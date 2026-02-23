@@ -1,44 +1,28 @@
 """
-Crime Prediction & Patrol Generation Router
-============================================
-Uses trained ML models to predict crimes and generate optimal patrol routes
+Crime Prediction & Patrol Generation Router – SQLAlchemy
+========================================================
+Preserves the full CrimePredictionEngine, rewrites DB calls to use SQLAlchemy
 """
 
-from fastapi import APIRouter, HTTPException, Query
-from prisma import Prisma, Json
+from fastapi import APIRouter, HTTPException, Query, Depends
+from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional, Dict, Any
 from datetime import datetime, date, timedelta
-import os
-import sys
-import json
-import numpy as np
-import pandas as pd
-import joblib
-import holidays
+import os, sys, json, numpy as np, pandas as pd, joblib, holidays
 
-# Add parent directories to path for imports
+from database import get_db
+from models import Zone, Patrol, PoliceOfficer, PatrolStatus
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
-MODELS_DIR = os.path.join(BACKEND_DIR, 'models')
-DATASET_DIR = os.path.join(BACKEND_DIR, 'dataset')
+MODELS_DIR = os.path.join(BACKEND_DIR, "models")
+DATASET_DIR = os.path.join(BACKEND_DIR, "dataset")
 
 router = APIRouter(prefix="/api/predictions", tags=["predictions"])
 
-# ============== Models & Response Types ==============
 
-class TimeSlotPrediction(BaseModel):
-    slot_start: str
-    slot_end: str
-    slot_label: str
-    zone_id: str
-    zone_name: str
-    zone_type: str
-    predicted_category: str
-    confidence: float
-    risk_level: str
-    base_risk: float
-    patrol_priority: float
+# ─── Response Models ────────────────────────────────────
 
 class PatrolRecommendation(BaseModel):
     patrol_id: int
@@ -87,22 +71,15 @@ class CrimePredictionEngine:
     
     LIGHTING_THRESHOLD = 0.4
     CCTV_THRESHOLD = 0.3
-    
     TIME_SLOTS = [
-        ("00:00", "02:00", "Late Night 1"),
-        ("02:00", "04:00", "Late Night 2"),
-        ("04:00", "06:00", "Early Morning"),
-        ("06:00", "08:00", "Morning Rush"),
-        ("08:00", "10:00", "Mid Morning"),
-        ("10:00", "12:00", "Late Morning"),
-        ("12:00", "14:00", "Afternoon 1"),
-        ("14:00", "16:00", "Afternoon 2"),
-        ("16:00", "18:00", "Evening Rush"),
-        ("18:00", "20:00", "Early Night"),
-        ("20:00", "22:00", "Night 1"),
-        ("22:00", "00:00", "Night 2"),
+        ("00:00","02:00","Late Night 1"),("02:00","04:00","Late Night 2"),
+        ("04:00","06:00","Early Morning"),("06:00","08:00","Morning Rush"),
+        ("08:00","10:00","Mid Morning"),("10:00","12:00","Late Morning"),
+        ("12:00","14:00","Afternoon 1"),("14:00","16:00","Afternoon 2"),
+        ("16:00","18:00","Evening Rush"),("18:00","20:00","Early Night"),
+        ("20:00","22:00","Night 1"),("22:00","00:00","Night 2"),
     ]
-    
+
     def __init__(self):
         self.model = None
         self.target_encoder = None
@@ -112,786 +89,350 @@ class CrimePredictionEngine:
         self.metadata = {}
         self.feature_names = []
         self.classes = []
+        self.use_xgboost = False
+        self.label_encoders = {}
+        self.label_offset = 1
         self.india_holidays = holidays.India(years=range(2024, 2028))
         self._load_models()
-    
+
     def _load_models(self):
-        """Load all ML artifacts"""
-        try:
-            model_path = os.path.join(MODELS_DIR, 'best_model.pkl')
-            target_encoder_path = os.path.join(MODELS_DIR, 'target_encoder.pkl')
-            onehot_encoder_path = os.path.join(MODELS_DIR, 'onehot_encoder.pkl')
-            scaler_path = os.path.join(MODELS_DIR, 'scaler.pkl')
-
-            required_artifacts = [
-                model_path,
-                target_encoder_path,
-                onehot_encoder_path,
-                scaler_path,
-            ]
-
-            if not all(os.path.exists(path) for path in required_artifacts):
-                print("[INFO] ML artifacts not found in backend/models; prediction engine running in fallback mode")
-                self.model = None
+        # Try loading XGBoost model from dataset directory first
+        xgb_model_path = os.path.join(DATASET_DIR, "xgboost_crime_model.joblib")
+        xgb_features_path = os.path.join(DATASET_DIR, "model_features.json")
+        xgb_encoders_path = os.path.join(DATASET_DIR, "label_encoders.joblib")
+        
+        if os.path.exists(xgb_model_path):
+            try:
+                self.model = joblib.load(xgb_model_path)
+                self.use_xgboost = True
+                
+                if os.path.exists(xgb_features_path):
+                    with open(xgb_features_path) as f:
+                        meta = json.load(f)
+                        self.feature_names = meta.get("features", [])
+                        self.label_offset = meta.get("label_offset", 1)
+                        self.classes = list(range(meta.get("num_classes", 4)))
+                
+                if os.path.exists(xgb_encoders_path):
+                    self.label_encoders = joblib.load(xgb_encoders_path)
+                else:
+                    self.label_encoders = {}
+                
+                print(f"[OK] XGBoost crime model loaded ({len(self.feature_names)} features)")
                 return
-
-            # Load best model
-            self.model = joblib.load(model_path)
-            
-            # Load encoders
-            self.target_encoder = joblib.load(target_encoder_path)
-            self.onehot_encoder = joblib.load(onehot_encoder_path)
-            self.scaler = joblib.load(scaler_path)
-            
-            # Load zone stats
-            zone_stats_path = os.path.join(MODELS_DIR, 'zone_stats.json')
+            except Exception as e:
+                print(f"[WARN] Failed to load XGBoost model: {e}")
+        
+        # Fallback to original model format
+        self.use_xgboost = False
+        try:
+            paths = {
+                "model": os.path.join(MODELS_DIR, "best_model.pkl"),
+                "target_enc": os.path.join(MODELS_DIR, "target_encoder.pkl"),
+                "onehot_enc": os.path.join(MODELS_DIR, "onehot_encoder.pkl"),
+                "scaler": os.path.join(MODELS_DIR, "scaler.pkl"),
+            }
+            if not all(os.path.exists(p) for p in paths.values()):
+                print("[INFO] ML artifacts not found in backend/models; prediction engine running in fallback mode")
+                return
+            self.model = joblib.load(paths["model"])
+            self.target_encoder = joblib.load(paths["target_enc"])
+            self.onehot_encoder = joblib.load(paths["onehot_enc"])
+            self.scaler = joblib.load(paths["scaler"])
+            zone_stats_path = os.path.join(MODELS_DIR, "zone_stats.json")
             if os.path.exists(zone_stats_path):
-                with open(zone_stats_path, 'r') as f:
+                with open(zone_stats_path) as f:
                     self.zone_stats = json.load(f)
-            
-            # Load metadata
-            metadata_path = os.path.join(MODELS_DIR, 'model_metadata.json')
+            metadata_path = os.path.join(MODELS_DIR, "model_metadata.json")
             if os.path.exists(metadata_path):
-                with open(metadata_path, 'r') as f:
+                with open(metadata_path) as f:
                     self.metadata = json.load(f)
-                    self.feature_names = self.metadata.get('feature_names', [])
-                    self.classes = self.metadata.get('classes', [])
-            
+                    self.feature_names = self.metadata.get("feature_names", [])
+                    self.classes = self.metadata.get("classes", [])
             print("[OK] Crime prediction models loaded successfully")
         except Exception as e:
             print(f"[INFO] Failed to initialize prediction models, using fallback mode: {e}")
             self.model = None
-    
-    def is_holiday(self, check_date: date) -> tuple:
-        """Check if date is a holiday"""
-        holiday_name = self.india_holidays.get(check_date)
-        return (holiday_name is not None, holiday_name)
-    
+
+    def is_holiday(self, check_date: date):
+        name = self.india_holidays.get(check_date)
+        return (name is not None, name)
+
     def get_weather_for_date(self, check_date: date) -> str:
-        """Simulate weather based on month (can be replaced with actual API)"""
-        month = check_date.month
-        if month in [6, 7, 8, 9]:  # Monsoon
-            return np.random.choice(['rain', 'cloudy', 'storm'], p=[0.5, 0.35, 0.15])
-        elif month in [12, 1, 2]:  # Winter
-            return np.random.choice(['clear', 'fog', 'cloudy'], p=[0.5, 0.3, 0.2])
-        else:  # Summer/other
-            return np.random.choice(['clear', 'cloudy'], p=[0.7, 0.3])
-    
-    def _cyclical_encode(self, value: int, period: int) -> tuple:
-        """Convert cyclical features to sin/cos"""
-        sin_val = np.sin(2 * np.pi * value / period)
-        cos_val = np.cos(2 * np.pi * value / period)
-        return sin_val, cos_val
-    
-    def _get_zone_stats(self, zone_id: str) -> dict:
-        """Get statistical features for a zone"""
-        default_stats = {
-            'zone_risk_score': 0.01,
-            'zone_severity_mean': 2.0,
-            'zone_crowd_mean': 1.0,
-            'zone_crime_diversity': 0.5
-        }
-        return self.zone_stats.get(zone_id, default_stats)
-    
-    def _transform_features(self, raw_features: dict) -> dict:
-        """Transform raw features to model-ready format"""
-        transformed = {}
-        
-        # Cyclical encoding
-        hour = raw_features.get('hour', 12)
-        day_of_week = raw_features.get('day_of_week', 0)
-        month = raw_features.get('month', 1)
-        
-        transformed['hour_sin'], transformed['hour_cos'] = self._cyclical_encode(hour, 24)
-        transformed['day_of_week_sin'], transformed['day_of_week_cos'] = self._cyclical_encode(day_of_week, 7)
-        transformed['month_sin'], transformed['month_cos'] = self._cyclical_encode(month, 12)
-        
-        # Binary features
-        transformed['is_weekend'] = int(raw_features.get('is_weekend', 0))
-        transformed['is_holiday'] = int(raw_features.get('is_holiday', 0))
-        
-        # Severity
-        severity = raw_features.get('severity', 2)
-        transformed['severity'] = severity
-        
-        # Zone stats
-        zone_id = raw_features.get('zone_id', 'unknown')
-        zone_stats = self._get_zone_stats(zone_id)
-        transformed['zone_risk_score'] = zone_stats['zone_risk_score']
-        transformed['zone_severity_mean'] = zone_stats['zone_severity_mean']
-        transformed['zone_crowd_mean'] = zone_stats['zone_crowd_mean']
-        transformed['zone_crime_diversity'] = zone_stats['zone_crime_diversity']
-        
-        # Population density (log)
-        pop_density = raw_features.get('pop_density', 10000)
-        transformed['pop_density_log'] = np.log1p(pop_density)
-        
-        # Numerical features
-        transformed['crowd_level'] = raw_features.get('crowd_level', 1.0)
-        transformed['lighting_score'] = raw_features.get('lighting_score', 0.5)
-        transformed['cctv_density'] = raw_features.get('cctv_density', 0.3)
-        
-        # Threshold indicators
-        transformed['low_lighting'] = int(transformed['lighting_score'] < self.LIGHTING_THRESHOLD)
-        transformed['low_cctv'] = int(transformed['cctv_density'] < self.CCTV_THRESHOLD)
-        
-        # Severity interactions
-        transformed['severity_x_crowd'] = severity * transformed['crowd_level']
-        transformed['severity_x_lighting'] = severity * transformed['lighting_score']
-        transformed['severity_x_cctv'] = severity * transformed['cctv_density']
-        transformed['severity_x_hour_sin'] = severity * transformed['hour_sin']
-        transformed['severity_x_hour_cos'] = severity * transformed['hour_cos']
-        
-        # One-hot encode categoricals
-        weather = raw_features.get('weather', 'clear')
-        season = raw_features.get('season', 'summer')
-        
+        m = check_date.month
+        if m in [6,7,8,9]:
+            return np.random.choice(["rain","cloudy","storm"], p=[0.5,0.35,0.15])
+        elif m in [12,1,2]:
+            return np.random.choice(["clear","fog","cloudy"], p=[0.5,0.3,0.2])
+        return np.random.choice(["clear","cloudy"], p=[0.7,0.3])
+
+    def _cyclical_encode(self, value, period):
+        return np.sin(2*np.pi*value/period), np.cos(2*np.pi*value/period)
+
+    def _get_zone_stats(self, zone_id):
+        return self.zone_stats.get(zone_id, {
+            "zone_risk_score":0.01,"zone_severity_mean":2.0,
+            "zone_crowd_mean":1.0,"zone_crime_diversity":0.5
+        })
+
+    def _transform_features(self, raw):
+        t = {}
+        hour = raw.get("hour",12)
+        t["hour_sin"], t["hour_cos"] = self._cyclical_encode(hour, 24)
+        t["day_of_week_sin"], t["day_of_week_cos"] = self._cyclical_encode(raw.get("day_of_week",0), 7)
+        t["month_sin"], t["month_cos"] = self._cyclical_encode(raw.get("month",1), 12)
+        t["is_weekend"] = int(raw.get("is_weekend",0))
+        t["is_holiday"] = int(raw.get("is_holiday",0))
+        severity = raw.get("severity",2)
+        t["severity"] = severity
+        zs = self._get_zone_stats(raw.get("zone_id",""))
+        t["zone_risk_score"] = zs["zone_risk_score"]
+        t["zone_severity_mean"] = zs["zone_severity_mean"]
+        t["zone_crowd_mean"] = zs["zone_crowd_mean"]
+        t["zone_crime_diversity"] = zs["zone_crime_diversity"]
+        t["pop_density_log"] = np.log1p(raw.get("pop_density",10000))
+        t["crowd_level"] = raw.get("crowd_level",1.0)
+        t["lighting_score"] = raw.get("lighting_score",0.5)
+        t["cctv_density"] = raw.get("cctv_density",0.3)
+        t["low_lighting"] = int(t["lighting_score"] < self.LIGHTING_THRESHOLD)
+        t["low_cctv"] = int(t["cctv_density"] < self.CCTV_THRESHOLD)
+        t["severity_x_crowd"] = severity * t["crowd_level"]
+        t["severity_x_lighting"] = severity * t["lighting_score"]
+        t["severity_x_cctv"] = severity * t["cctv_density"]
+        t["severity_x_hour_sin"] = severity * t["hour_sin"]
+        t["severity_x_hour_cos"] = severity * t["hour_cos"]
         if self.onehot_encoder:
             try:
-                onehot_features = self.onehot_encoder.get_feature_names_out(['weather', 'season'])
-                cat_data = pd.DataFrame({'weather': [weather], 'season': [season]})
-                onehot_values = self.onehot_encoder.transform(cat_data)[0]
-                for i, feat_name in enumerate(onehot_features):
-                    transformed[feat_name] = onehot_values[i]
+                names = self.onehot_encoder.get_feature_names_out(["weather","season"])
+                cat = pd.DataFrame({"weather":[raw.get("weather","clear")],"season":[raw.get("season","summer")]})
+                vals = self.onehot_encoder.transform(cat)[0]
+                for i, n in enumerate(names):
+                    t[n] = vals[i]
             except:
                 pass
-        
-        return transformed
-    
-    def predict_for_zone(self, zone: dict, hour: int, day_of_week: int, month: int,
-                        is_holiday: int = 0, weather: str = 'clear') -> dict:
-        """Predict crime category for a zone at specific time"""
+        return t
+
+    def predict_for_zone(self, zone, hour, day_of_week, month, is_holiday=0, weather="clear"):
         if self.model is None:
             return self._mock_prediction(zone, hour)
         
-        # Build raw features
-        raw_features = {
-            'hour': hour,
-            'day_of_week': day_of_week,
-            'is_weekend': 1 if day_of_week >= 5 else 0,
-            'month': month,
-            'zone_id': zone.get('zoneId', zone.get('zone_id', '')),
-            'severity': 2,
-            'season': self.SEASON_MAP[month],
-            'weather': weather,
-            'is_holiday': is_holiday,
-            'pop_density': zone.get('popDensity', zone.get('pop_density', 10000)),
-            'crowd_level': zone.get('crowdBase', zone.get('crowd_base', 1.0)),
-            'lighting_score': zone.get('lighting', 0.5),
-            'cctv_density': zone.get('cctvDensity', zone.get('cctv_density', 0.3)),
+        # Use XGBoost model with direct features
+        if self.use_xgboost:
+            return self._xgboost_prediction(zone, hour, day_of_week, month, is_holiday, weather)
+        
+        raw = {
+            "hour":hour,"day_of_week":day_of_week,"is_weekend":1 if day_of_week>=5 else 0,
+            "month":month,"zone_id":zone.get("zoneId",""),"severity":2,
+            "season":self.SEASON_MAP[month],"weather":weather,"is_holiday":is_holiday,
+            "pop_density":zone.get("popDensity",10000),"crowd_level":zone.get("crowdBase",1.0),
+            "lighting_score":zone.get("lighting",0.5),"cctv_density":zone.get("cctvDensity",0.3),
         }
-        
-        # Transform features
-        transformed = self._transform_features(raw_features)
-        
-        # Create DataFrame
+        transformed = self._transform_features(raw)
         df = pd.DataFrame([transformed])
-        
-        # Ensure all features present
-        for feat in self.feature_names:
-            if feat not in df.columns:
-                df[feat] = 0
-        
+        for f in self.feature_names:
+            if f not in df.columns:
+                df[f] = 0
         if self.feature_names:
             df = df[self.feature_names]
-        
         try:
-            # Predict
             pred_encoded = self.model.predict(df)[0]
-            
-            # Get probabilities
-            if hasattr(self.model, 'predict_proba'):
-                probabilities = self.model.predict_proba(df)[0]
-                confidence = float(max(probabilities))
-            else:
-                confidence = 0.7
-            
-            # Decode prediction
-            if self.target_encoder:
-                predicted_category = self.target_encoder.inverse_transform([pred_encoded])[0]
-            else:
-                predicted_category = str(pred_encoded)
-            
-            # Calculate risk level
-            base_risk = zone.get('riskBase', zone.get('risk_base', 0.5))
-            combined_risk = (confidence * 0.6 + base_risk * 0.4)
-            
-            if combined_risk >= 0.50:
-                risk_level = "Critical"
-            elif combined_risk >= 0.4:
-                risk_level = "High"
-            elif combined_risk >= 0.25:
-                risk_level = "Medium"
-            else:
-                risk_level = "Low"
-            
-            return {
-                'predicted_category': predicted_category,
-                'confidence': confidence,
-                'risk_level': risk_level,
-                'base_risk': base_risk,
-                'combined_risk': combined_risk
-            }
+            confidence = float(max(self.model.predict_proba(df)[0])) if hasattr(self.model,"predict_proba") else 0.7
+            predicted_category = self.target_encoder.inverse_transform([pred_encoded])[0] if self.target_encoder else str(pred_encoded)
+            base_risk = zone.get("riskBase",0.5)
+            combined = confidence*0.6 + base_risk*0.4
+            risk = "Critical" if combined>=0.5 else "High" if combined>=0.4 else "Medium" if combined>=0.25 else "Low"
+            return {"predicted_category":predicted_category,"confidence":confidence,"risk_level":risk,"base_risk":base_risk,"combined_risk":combined}
         except Exception as e:
             print(f"Prediction error: {e}")
             return self._mock_prediction(zone, hour)
-    
-    def _mock_prediction(self, zone: dict, hour: int) -> dict:
-        """Fallback mock prediction if model fails"""
-        base_risk = zone.get('riskBase', zone.get('risk_base', 0.5))
-        
-        # Higher risk at night
-        time_factor = 1.3 if (hour >= 22 or hour < 6) else 1.0
-        adjusted_risk = min(base_risk * time_factor, 1.0)
-        
-        categories = ['Property Crimes', 'Violent Crimes', 'White-Collar Crimes', 
-                     'Organized Crimes', 'Hate Crimes']
-        
-        if adjusted_risk >= 0.6:
-            category = np.random.choice(['Property Crimes', 'Violent Crimes'], p=[0.6, 0.4])
-            risk_level = "High"
-        elif adjusted_risk >= 0.4:
-            category = np.random.choice(['Property Crimes', 'White-Collar Crimes'], p=[0.7, 0.3])
-            risk_level = "Medium"
+
+    def _mock_prediction(self, zone, hour):
+        base_risk = zone.get("riskBase",0.5)
+        time_factor = 1.3 if (hour>=22 or hour<6) else 1.0
+        adjusted = min(base_risk*time_factor, 1.0)
+        if adjusted>=0.6:
+            cat = np.random.choice(["Property Crimes","Violent Crimes"], p=[0.6,0.4])
+            risk = "High"
+        elif adjusted>=0.4:
+            cat = np.random.choice(["Property Crimes","White-Collar Crimes"], p=[0.7,0.3])
+            risk = "Medium"
         else:
-            category = 'Property Crimes'
-            risk_level = "Low"
-        
-        return {
-            'predicted_category': category,
-            'confidence': 0.65 + np.random.random() * 0.2,
-            'risk_level': risk_level,
-            'base_risk': base_risk,
-            'combined_risk': adjusted_risk
-        }
-    
-    def generate_patrol_recommendations(self, zones: list, predictions: list, 
-                                        target_date: date, num_patrols: int = 10) -> list:
-        """Generate optimal patrol recommendations"""
+            cat = "Property Crimes"
+            risk = "Low"
+        return {"predicted_category":cat,"confidence":0.65+np.random.random()*0.2,"risk_level":risk,"base_risk":base_risk,"combined_risk":adjusted}
+
+    def generate_patrol_recommendations(self, zones, predictions, target_date, num_patrols=10):
+        zone_dict = {z.get("id",z.get("zoneId")):z for z in zones}
+        slot_preds = {}
+        for p in predictions:
+            s = p.get("slot_label","Unknown")
+            slot_preds.setdefault(s,[]).append(p)
+        for s in slot_preds:
+            slot_preds[s].sort(key=lambda x:x.get("patrol_priority",0), reverse=True)
         patrols = []
-        zone_dict = {z.get('id', z.get('zoneId')): z for z in zones}
-        
-        # Group predictions by time slot and sort by risk
-        slot_predictions = {}
-        for pred in predictions:
-            slot = pred.get('slot_label', 'Unknown')
-            if slot not in slot_predictions:
-                slot_predictions[slot] = []
-            slot_predictions[slot].append(pred)
-        
-        # Sort each slot by patrol priority
-        for slot in slot_predictions:
-            slot_predictions[slot].sort(key=lambda x: x.get('patrol_priority', 0), reverse=True)
-        
-        patrol_id = 1
-        
-        for slot_name, slot_preds in slot_predictions.items():
-            if patrol_id > num_patrols:
+        pid = 1
+        for slot_name, sp in slot_preds.items():
+            if pid > num_patrols:
                 break
-            
-            # Take top high-risk zones for this slot (2-3 zones per patrol)
-            top_zones_for_slot = slot_preds[:3]
-            
-            if not top_zones_for_slot:
+            top = sp[:3]
+            if not top:
                 continue
-            
-            # Get zone details
-            assigned_zones = []
-            checkpoints = []
-            route_coords = []
-            crime_types = set()
-            total_risk = 0
-            
-            for i, pred in enumerate(top_zones_for_slot):
-                zone_id = pred.get('zone_id')
-                zone = zone_dict.get(zone_id, {})
-                
-                coords = zone.get('coords', [[19.23, 72.85]])
-                center_lat = sum(c[0] for c in coords) / len(coords) if coords else 19.23
-                center_lng = sum(c[1] for c in coords) / len(coords) if coords else 72.85
-                
-                assigned_zones.append({
-                    'zone_id': zone_id,
-                    'zone_name': pred.get('zone_name', 'Unknown'),
-                    'risk_level': pred.get('risk_level', 'Medium'),
-                    'predicted_crime': pred.get('predicted_category', 'Unknown'),
-                    'confidence': pred.get('confidence', 0.5),
-                    'center': [center_lat, center_lng]
-                })
-                
-                crime_types.add(pred.get('predicted_category', 'Unknown'))
-                total_risk += pred.get('patrol_priority', 0.5)
-                
-                # Add checkpoints
-                for j, coord in enumerate(coords[:3]):  # Max 3 checkpoints per zone
-                    checkpoints.append({
-                        'id': len(checkpoints) + 1,
-                        'name': f"{pred.get('zone_name', 'Zone')} - Point {j+1}",
-                        'lat': coord[0],
-                        'lng': coord[1],
-                        'zone': zone_id
-                    })
-                    route_coords.append(coord)
-            
-            # Parse time from slot label
-            slot_times = slot_name.split(' - ') if ' - ' in slot_name else [slot_name]
-            start_time = f"{target_date}T{top_zones_for_slot[0].get('slot_start', '00:00')}:00"
-            end_time = f"{target_date}T{top_zones_for_slot[0].get('slot_end', '02:00')}:00"
-            
-            patrol = PatrolRecommendation(
-                patrol_id=patrol_id,
-                name=f"AI Patrol {patrol_id} - {slot_name}",
-                assigned_zones=assigned_zones,
-                time_slot=slot_name,
-                start_time=start_time,
-                end_time=end_time,
-                predicted_crimes=list(crime_types),
-                total_risk_score=round(total_risk / len(top_zones_for_slot), 3),
-                recommended_officers=2 if total_risk > 1.5 else 1,
-                checkpoints=checkpoints,
-                route_coords=route_coords
-            )
-            
-            patrols.append(patrol)
-            patrol_id += 1
-        
-        # Sort patrols by risk score
-        patrols.sort(key=lambda x: x.total_risk_score, reverse=True)
-        
+            assigned, checkpoints, route_coords, crimes, risk = [], [], [], set(), 0
+            for pred in top:
+                zid = pred.get("zone_id")
+                z = zone_dict.get(zid,{})
+                coords = z.get("coords",[[19.23,72.85]])
+                clat = sum(c[0] for c in coords)/len(coords) if coords else 19.23
+                clng = sum(c[1] for c in coords)/len(coords) if coords else 72.85
+                assigned.append({"zone_id":zid,"zone_name":pred.get("zone_name",""),"risk_level":pred.get("risk_level","Medium"),
+                                 "predicted_crime":pred.get("predicted_category",""),"confidence":pred.get("confidence",0.5),"center":[clat,clng]})
+                crimes.add(pred.get("predicted_category",""))
+                risk += pred.get("patrol_priority",0.5)
+                for j,c in enumerate(coords[:3]):
+                    checkpoints.append({"id":len(checkpoints)+1,"name":f"{pred.get('zone_name','Zone')} - Point {j+1}","lat":c[0],"lng":c[1],"zone":zid})
+                    route_coords.append(c)
+            patrols.append(PatrolRecommendation(
+                patrol_id=pid, name=f"AI Patrol {pid} - {slot_name}", assigned_zones=assigned,
+                time_slot=slot_name, start_time=f"{target_date}T{top[0].get('slot_start','00:00')}:00",
+                end_time=f"{target_date}T{top[0].get('slot_end','02:00')}:00",
+                predicted_crimes=list(crimes), total_risk_score=round(risk/len(top),3),
+                recommended_officers=2 if risk>1.5 else 1, checkpoints=checkpoints, route_coords=route_coords
+            ))
+            pid += 1
+        patrols.sort(key=lambda x:x.total_risk_score, reverse=True)
         return patrols[:num_patrols]
 
 
-# Initialize prediction engine
 prediction_engine = CrimePredictionEngine()
 
 
-# ============== API Endpoints ==============
+# ─── Endpoints ──────────────────────────────────────────
 
 @router.get("/day/{date_str}", response_model=DayPredictionResponse)
-async def get_day_predictions(date_str: str, num_patrols: int = Query(10, ge=1, le=20)):
-    """
-    Get crime predictions and patrol recommendations for a specific date
-    Predictions are made for 2-hour time slots across the day
-    """
-    prisma = Prisma()
-    await prisma.connect()
-    
-    try:
-        # Parse date
-        target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        day_of_week = target_date.weekday()
-        month = target_date.month
-        
-        # Check holiday
-        is_holiday, holiday_name = prediction_engine.is_holiday(target_date)
-        
-        # Get weather
-        weather = prediction_engine.get_weather_for_date(target_date)
-        
-        # Fetch zones from database
-        zones = await prisma.zone.find_many(order={"riskBase": "desc"})
-        
-        if not zones:
-            raise HTTPException(status_code=404, detail="No zones found. Please seed zones first.")
-        
-        # Generate predictions for each zone at each 2-hour slot
-        all_predictions = []
-        time_slots_data = []
-        high_risk_count = 0
-        
-        for slot_start, slot_end, slot_label in prediction_engine.TIME_SLOTS:
-            hour = int(slot_start.split(':')[0])
-            slot_predictions = []
-            
-            for zone in zones:
-                zone_dict = {
-                    'id': zone.id,
-                    'zoneId': zone.zoneId,
-                    'name': zone.name,
-                    'type': zone.type,
-                    'popDensity': zone.popDensity,
-                    'crowdBase': zone.crowdBase,
-                    'lighting': zone.lighting,
-                    'cctvDensity': zone.cctvDensity,
-                    'riskBase': zone.riskBase,
-                    'coords': zone.coords or [[19.23, 72.85]],
-                }
-                
-                prediction = prediction_engine.predict_for_zone(
-                    zone_dict, hour, day_of_week, month,
-                    is_holiday=1 if is_holiday else 0,
-                    weather=weather
-                )
-                
-                # Calculate patrol priority
-                patrol_priority = (
-                    prediction['confidence'] * 0.5 +
-                    prediction['base_risk'] * 0.3 +
-                    (1 - zone.lighting) * 0.1 +
-                    (1 - zone.cctvDensity) * 0.1
-                )
-                
-                pred_data = {
-                    'slot_start': slot_start,
-                    'slot_end': slot_end,
-                    'slot_label': slot_label,
-                    'zone_id': zone.id,
-                    'zone_name': zone.name,
-                    'zone_type': zone.type,
-                    'predicted_category': prediction['predicted_category'],
-                    'confidence': round(prediction['confidence'], 3),
-                    'risk_level': prediction['risk_level'],
-                    'base_risk': round(prediction['base_risk'], 3),
-                    'patrol_priority': round(patrol_priority, 3)
-                }
-                
-                slot_predictions.append(pred_data)
-                all_predictions.append(pred_data)
-                
-                if prediction['risk_level'] in ['High', 'Critical']:
-                    high_risk_count += 1
-            
-            # Sort slot predictions by priority
-            slot_predictions.sort(key=lambda x: x['patrol_priority'], reverse=True)
-            
-            time_slots_data.append({
-                'slot_start': slot_start,
-                'slot_end': slot_end,
-                'slot_label': slot_label,
-                'hour': hour,
-                'predictions': slot_predictions[:5],  # Top 5 per slot
-                'high_risk_zones': [p for p in slot_predictions if p['risk_level'] in ['High', 'Critical']]
-            })
-        
-        # Generate patrol recommendations
-        zone_dicts = [{
-            'id': z.id,
-            'zoneId': z.zoneId,
-            'name': z.name,
-            'coords': z.coords or [[19.23, 72.85]]
-        } for z in zones]
-        
-        patrol_recommendations = prediction_engine.generate_patrol_recommendations(
-            zone_dicts, all_predictions, target_date, num_patrols
-        )
-        
-        return DayPredictionResponse(
-            date=date_str,
-            is_holiday=is_holiday,
-            holiday_name=holiday_name,
-            weather=weather,
-            total_predictions=len(all_predictions),
-            high_risk_count=high_risk_count,
-            time_slots=time_slots_data,
-            patrol_recommendations=patrol_recommendations,
-            model_info={
-                'model_type': 'CatBoost/XGBoost Ensemble',
-                'version': '1.0',
-                'last_trained': prediction_engine.metadata.get('training_date', 'Unknown')
-            }
-        )
-        
-    finally:
-        await prisma.disconnect()
+def get_day_predictions(date_str: str, num_patrols: int = Query(10, ge=1, le=20), db: Session = Depends(get_db)):
+    target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    day_of_week = target_date.weekday()
+    month = target_date.month
+    is_hol, hol_name = prediction_engine.is_holiday(target_date)
+    weather = prediction_engine.get_weather_for_date(target_date)
+    zones = db.query(Zone).order_by(Zone.risk_base.desc()).all()
+    if not zones:
+        raise HTTPException(status_code=404, detail="No zones found. Please seed zones first.")
+
+    all_predictions, time_slots_data, high_risk = [], [], 0
+    for ss, se, sl in prediction_engine.TIME_SLOTS:
+        hour = int(ss.split(":")[0])
+        slot_preds = []
+        for z in zones:
+            zd = {"id":z.id,"zoneId":z.zone_id,"name":z.name,"type":z.type,"popDensity":z.pop_density,
+                  "crowdBase":z.crowd_base,"lighting":z.lighting,"cctvDensity":z.cctv_density,"riskBase":z.risk_base,
+                  "coords":z.coords or [[19.23,72.85]]}
+            pred = prediction_engine.predict_for_zone(zd, hour, day_of_week, month, 1 if is_hol else 0, weather)
+            pp = pred["confidence"]*0.5 + pred["base_risk"]*0.3 + (1-z.lighting)*0.1 + (1-z.cctv_density)*0.1
+            pd_item = {"slot_start":ss,"slot_end":se,"slot_label":sl,"zone_id":z.id,"zone_name":z.name,
+                        "zone_type":z.type,"predicted_category":pred["predicted_category"],
+                        "confidence":round(pred["confidence"],3),"risk_level":pred["risk_level"],
+                        "base_risk":round(pred["base_risk"],3),"patrol_priority":round(pp,3)}
+            slot_preds.append(pd_item)
+            all_predictions.append(pd_item)
+            if pred["risk_level"] in ["High","Critical"]:
+                high_risk += 1
+        slot_preds.sort(key=lambda x:x["patrol_priority"], reverse=True)
+        time_slots_data.append({"slot_start":ss,"slot_end":se,"slot_label":sl,"hour":hour,
+                                "predictions":slot_preds[:5],
+                                "high_risk_zones":[p for p in slot_preds if p["risk_level"] in ["High","Critical"]]})
+
+    zdicts = [{"id":z.id,"zoneId":z.zone_id,"name":z.name,"coords":z.coords or [[19.23,72.85]]} for z in zones]
+    recs = prediction_engine.generate_patrol_recommendations(zdicts, all_predictions, target_date, num_patrols)
+    return DayPredictionResponse(
+        date=date_str, is_holiday=is_hol, holiday_name=hol_name, weather=weather,
+        total_predictions=len(all_predictions), high_risk_count=high_risk,
+        time_slots=time_slots_data, patrol_recommendations=recs,
+        model_info={"model_type":"CatBoost/XGBoost Ensemble","version":"1.0",
+                    "last_trained":prediction_engine.metadata.get("training_date","Unknown")}
+    )
 
 
 @router.post("/generate-patrols")
-async def generate_and_save_patrols(
-    date_str: str = Query(..., description="Date for patrol generation (YYYY-MM-DD)"),
-    num_patrols: int = Query(10, ge=1, le=20),
-    auto_assign_officers: bool = Query(False)
+def generate_and_save_patrols(
+    date_str: str = Query(...), num_patrols: int = Query(10, ge=1, le=20),
+    auto_assign_officers: bool = Query(False), db: Session = Depends(get_db)
 ):
-    """
-    Generate AI-based patrols and save them to the database
-    """
-    prisma = Prisma()
-    await prisma.connect()
-    
-    try:
-        # Get predictions
-        target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        day_of_week = target_date.weekday()
-        month = target_date.month
-        
-        is_holiday, _ = prediction_engine.is_holiday(target_date)
-        weather = prediction_engine.get_weather_for_date(target_date)
-        
-        # Fetch zones
-        zones = await prisma.zone.find_many(order={"riskBase": "desc"})
-        
-        if not zones:
-            raise HTTPException(status_code=404, detail="No zones found")
-        
-        # Generate predictions
-        all_predictions = []
-        for slot_start, slot_end, slot_label in prediction_engine.TIME_SLOTS:
-            hour = int(slot_start.split(':')[0])
-            
-            for zone in zones:
-                zone_dict = {
-                    'id': zone.id,
-                    'zoneId': zone.zoneId,
-                    'name': zone.name,
-                    'type': zone.type,
-                    'popDensity': zone.popDensity,
-                    'crowdBase': zone.crowdBase,
-                    'lighting': zone.lighting,
-                    'cctvDensity': zone.cctvDensity,
-                    'riskBase': zone.riskBase,
-                    'coords': zone.coords or [[19.23, 72.85]],
-                }
-                
-                prediction = prediction_engine.predict_for_zone(
-                    zone_dict, hour, day_of_week, month,
-                    is_holiday=1 if is_holiday else 0,
-                    weather=weather
-                )
-                
-                patrol_priority = (
-                    prediction['confidence'] * 0.5 +
-                    prediction['base_risk'] * 0.3 +
-                    (1 - zone.lighting) * 0.1 +
-                    (1 - zone.cctvDensity) * 0.1
-                )
-                
-                all_predictions.append({
-                    'slot_start': slot_start,
-                    'slot_end': slot_end,
-                    'slot_label': slot_label,
-                    'zone_id': zone.id,
-                    'zone_name': zone.name,
-                    'zone_type': zone.type,
-                    'predicted_category': prediction['predicted_category'],
-                    'confidence': prediction['confidence'],
-                    'risk_level': prediction['risk_level'],
-                    'base_risk': prediction['base_risk'],
-                    'patrol_priority': patrol_priority
-                })
-        
-        # Generate patrol recommendations
-        zone_dicts = [{
-            'id': z.id,
-            'zoneId': z.zoneId,
-            'name': z.name,
-            'coords': z.coords or [[19.23, 72.85]]
-        } for z in zones]
-        
-        recommendations = prediction_engine.generate_patrol_recommendations(
-            zone_dicts, all_predictions, target_date, num_patrols
+    target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    day_of_week = target_date.weekday()
+    month = target_date.month
+    is_hol, _ = prediction_engine.is_holiday(target_date)
+    weather = prediction_engine.get_weather_for_date(target_date)
+    zones = db.query(Zone).order_by(Zone.risk_base.desc()).all()
+    if not zones:
+        raise HTTPException(status_code=404, detail="No zones found")
+
+    all_predictions = []
+    for ss, se, sl in prediction_engine.TIME_SLOTS:
+        hour = int(ss.split(":")[0])
+        for z in zones:
+            zd = {"id":z.id,"zoneId":z.zone_id,"name":z.name,"type":z.type,"popDensity":z.pop_density,
+                  "crowdBase":z.crowd_base,"lighting":z.lighting,"cctvDensity":z.cctv_density,"riskBase":z.risk_base,
+                  "coords":z.coords or [[19.23,72.85]]}
+            pred = prediction_engine.predict_for_zone(zd, hour, day_of_week, month, 1 if is_hol else 0, weather)
+            pp = pred["confidence"]*0.5 + pred["base_risk"]*0.3 + (1-z.lighting)*0.1 + (1-z.cctv_density)*0.1
+            all_predictions.append({"slot_start":ss,"slot_end":se,"slot_label":sl,"zone_id":z.id,"zone_name":z.name,
+                                     "zone_type":z.type,"predicted_category":pred["predicted_category"],
+                                     "confidence":pred["confidence"],"risk_level":pred["risk_level"],
+                                     "base_risk":pred["base_risk"],"patrol_priority":pp})
+
+    zdicts = [{"id":z.id,"zoneId":z.zone_id,"name":z.name,"coords":z.coords or [[19.23,72.85]]} for z in zones]
+    recs = prediction_engine.generate_patrol_recommendations(zdicts, all_predictions, target_date, num_patrols)
+    count = db.query(Patrol).count()
+    created = []
+    for i, rec in enumerate(recs):
+        pn = f"AI-{date_str.replace('-','')}-{str(count+i+1).zfill(2)}"
+        primary_zone_id = rec.assigned_zones[0]["zone_id"] if rec.assigned_zones else None
+        patrol = Patrol(
+            patrol_number=pn, status=PatrolStatus.ACTIVE.value,
+            scheduled_start=datetime.fromisoformat(rec.start_time),
+            scheduled_end=datetime.fromisoformat(rec.end_time),
+            route_data={"ai_generated":True,"prediction_date":date_str,"time_slot":rec.time_slot,
+                        "assigned_zones":rec.assigned_zones,"predicted_crimes":rec.predicted_crimes,
+                        "risk_score":rec.total_risk_score,"route_coords":rec.route_coords},
+            checkpoints=[{"id":cp["id"],"name":cp["name"],"lat":cp["lat"],"lng":cp["lng"],"zone":cp["zone"]} for cp in rec.checkpoints],
+            total_checkpoints=len(rec.checkpoints), zone_id=primary_zone_id,
         )
-        
-        # Get available officers if auto-assign
-        available_officers = []
-        if auto_assign_officers:
-            available_officers = await prisma.policeofficer.find_many(
-                where={"status": "ACTIVE", "role": "OFFICER"}
-            )
-        
-        # Create patrols in database
-        created_patrols = []
-        count = await prisma.patrol.count()
-        
-        for i, rec in enumerate(recommendations):
-            patrol_number = f"AI-{date_str.replace('-', '')}-{str(count + i + 1).zfill(2)}"
-            
-            # Get primary zone
-            primary_zone_id = rec.assigned_zones[0]['zone_id'] if rec.assigned_zones else None
-            
-            # Prepare route data as JSON-serializable dict
-            route_data = {
-                'ai_generated': True,
-                'prediction_date': date_str,
-                'time_slot': rec.time_slot,
-                'assigned_zones': rec.assigned_zones,
-                'predicted_crimes': rec.predicted_crimes,
-                'risk_score': rec.total_risk_score,
-                'route_coords': rec.route_coords
-            }
-            
-            # Prepare checkpoints as JSON
-            checkpoints_data = [
-                {
-                    'id': cp['id'],
-                    'name': cp['name'],
-                    'lat': cp['lat'],
-                    'lng': cp['lng'],
-                    'zone': cp['zone']
-                }
-                for cp in rec.checkpoints
-            ]
-            
-            # Create patrol with proper relation syntax
-            patrol_data = {
-                "patrolNumber": patrol_number,
-                "status": "ACTIVE",
-                "scheduledStart": datetime.fromisoformat(rec.start_time),
-                "scheduledEnd": datetime.fromisoformat(rec.end_time),
-                "routeData": Json(route_data),
-                "checkpoints": Json(checkpoints_data),
-                "totalCheckpoints": len(rec.checkpoints),
-            }
-            
-            # Connect zone if available
-            if primary_zone_id:
-                patrol_data["zone"] = {"connect": {"id": primary_zone_id}}
-            
-            # Auto-assign officers if requested
-            if auto_assign_officers and available_officers:
-                officers_needed = rec.recommended_officers
-                officers_to_assign = available_officers[:officers_needed]
-                available_officers = available_officers[officers_needed:]
-                
-                if officers_to_assign:
-                    patrol_data["officers"] = {
-                        "connect": [{"id": o.id} for o in officers_to_assign]
-                    }
-                    patrol_data["leadOfficer"] = {"connect": {"id": officers_to_assign[0].id}}
-            
-            patrol = await prisma.patrol.create(
-                data=patrol_data,
-                include={"officers": True, "zone": True, "leadOfficer": True}
-            )
-            
-            created_patrols.append({
-                "id": patrol.id,
-                "patrolNumber": patrol.patrolNumber,
-                "zone": patrol.zone.name if patrol.zone else None,
-                "time_slot": rec.time_slot,
-                "risk_score": rec.total_risk_score,
-                "checkpoints": len(rec.checkpoints),
-                "officers_assigned": len(patrol.officers)
-            })
-        
-        return {
-            "success": True,
-            "message": f"Generated {len(created_patrols)} AI-powered patrols",
-            "date": date_str,
-            "patrols": created_patrols
-        }
-        
-    finally:
-        await prisma.disconnect()
+        db.add(patrol)
+        db.flush()
+        created.append({"id":patrol.id,"patrolNumber":pn,"time_slot":rec.time_slot,"risk_score":rec.total_risk_score})
+    db.commit()
+    return {"success":True,"message":f"Generated {len(created)} AI-powered patrols","date":date_str,"patrols":created}
 
 
 @router.get("/zone/{zone_id}/timeline")
-async def get_zone_24h_timeline(zone_id: str, date_str: Optional[str] = None):
-    """Get 24-hour crime prediction timeline for a specific zone"""
-    prisma = Prisma()
-    await prisma.connect()
-    
-    try:
-        zone = await prisma.zone.find_unique(where={"id": zone_id})
-        if not zone:
-            raise HTTPException(status_code=404, detail="Zone not found")
-        
-        target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else date.today()
-        day_of_week = target_date.weekday()
-        month = target_date.month
-        
-        is_holiday, holiday_name = prediction_engine.is_holiday(target_date)
-        weather = prediction_engine.get_weather_for_date(target_date)
-        
-        zone_dict = {
-            'id': zone.id,
-            'zoneId': zone.zoneId,
-            'name': zone.name,
-            'type': zone.type,
-            'popDensity': zone.popDensity,
-            'crowdBase': zone.crowdBase,
-            'lighting': zone.lighting,
-            'cctvDensity': zone.cctvDensity,
-            'riskBase': zone.riskBase,
-        }
-        
-        timeline = []
-        for hour in range(24):
-            prediction = prediction_engine.predict_for_zone(
-                zone_dict, hour, day_of_week, month,
-                is_holiday=1 if is_holiday else 0,
-                weather=weather
-            )
-            
-            timeline.append({
-                'hour': hour,
-                'time': f"{hour:02d}:00",
-                'predicted_category': prediction['predicted_category'],
-                'confidence': round(prediction['confidence'], 3),
-                'risk_level': prediction['risk_level'],
-                'combined_risk': round(prediction['combined_risk'], 3)
-            })
-        
-        return {
-            'zone_id': zone.id,
-            'zone_name': zone.name,
-            'date': str(target_date),
-            'is_holiday': is_holiday,
-            'holiday_name': holiday_name,
-            'weather': weather,
-            'timeline': timeline
-        }
-        
-    finally:
-        await prisma.disconnect()
-
-
-@router.get("/compare-models")
-async def compare_model_predictions(
-    zone_id: str,
-    date_str: str,
-    hour: int = Query(12, ge=0, le=23)
-):
-    """Compare predictions from different models for analysis"""
-    prisma = Prisma()
-    await prisma.connect()
-    
-    try:
-        zone = await prisma.zone.find_unique(where={"id": zone_id})
-        if not zone:
-            raise HTTPException(status_code=404, detail="Zone not found")
-        
-        target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        
-        # This would load multiple models and compare
-        # For now, return the main prediction with model info
-        zone_dict = {
-            'id': zone.id,
-            'zoneId': zone.zoneId,
-            'name': zone.name,
-            'type': zone.type,
-            'popDensity': zone.popDensity,
-            'crowdBase': zone.crowdBase,
-            'lighting': zone.lighting,
-            'cctvDensity': zone.cctvDensity,
-            'riskBase': zone.riskBase,
-        }
-        
-        prediction = prediction_engine.predict_for_zone(
-            zone_dict, hour, target_date.weekday(), target_date.month
-        )
-        
-        return {
-            'zone': zone.name,
-            'date': date_str,
-            'hour': hour,
-            'predictions': {
-                'ensemble': prediction,
-                'model_used': 'CatBoost/XGBoost Ensemble'
-            }
-        }
-        
-    finally:
-        await prisma.disconnect()
+def get_zone_timeline(zone_id: str, date_str: Optional[str] = None, db: Session = Depends(get_db)):
+    zone = db.query(Zone).filter(Zone.id == zone_id).first()
+    if not zone:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else date.today()
+    is_hol, hol_name = prediction_engine.is_holiday(target_date)
+    weather = prediction_engine.get_weather_for_date(target_date)
+    zd = {"id":zone.id,"zoneId":zone.zone_id,"name":zone.name,"type":zone.type,"popDensity":zone.pop_density,
+          "crowdBase":zone.crowd_base,"lighting":zone.lighting,"cctvDensity":zone.cctv_density,"riskBase":zone.risk_base}
+    timeline = []
+    for hour in range(24):
+        pred = prediction_engine.predict_for_zone(zd, hour, target_date.weekday(), target_date.month, 1 if is_hol else 0, weather)
+        timeline.append({"hour":hour,"time":f"{hour:02d}:00","predicted_category":pred["predicted_category"],
+                         "confidence":round(pred["confidence"],3),"risk_level":pred["risk_level"],
+                         "combined_risk":round(pred["combined_risk"],3)})
+    return {"zone_id":zone.id,"zone_name":zone.name,"date":str(target_date),
+            "is_holiday":is_hol,"holiday_name":hol_name,"weather":weather,"timeline":timeline}
 
 
 @router.get("/stats")
-async def get_prediction_stats():
-    """Get prediction engine statistics and model info"""
+def get_prediction_stats():
     return {
-        'engine_status': 'active' if prediction_engine.model else 'fallback',
-        'model_loaded': prediction_engine.model is not None,
-        'model_type': prediction_engine.metadata.get('best_model', 'Unknown'),
-        'feature_count': len(prediction_engine.feature_names),
-        'classes': prediction_engine.classes,
-        'time_slots': len(prediction_engine.TIME_SLOTS),
-        'zone_stats_loaded': len(prediction_engine.zone_stats) > 0
+        "engine_status":"active" if prediction_engine.model else "fallback",
+        "model_loaded":prediction_engine.model is not None,
+        "model_type":prediction_engine.metadata.get("best_model","Unknown"),
+        "feature_count":len(prediction_engine.feature_names),
+        "classes":prediction_engine.classes,
+        "time_slots":len(prediction_engine.TIME_SLOTS),
+        "zone_stats_loaded":len(prediction_engine.zone_stats)>0,
     }

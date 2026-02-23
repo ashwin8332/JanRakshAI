@@ -1,232 +1,141 @@
-from fastapi import APIRouter, HTTPException
-from prisma import Prisma
+"""FIRs Router – SQLAlchemy"""
+
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.orm import Session
+from sqlalchemy import func
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Optional
 from datetime import datetime
+
+from database import get_db
+from models import FIR, FIRStatus
 
 router = APIRouter(prefix="/api/firs", tags=["firs"])
 
+
+def _next_fir_number(db: Session) -> str:
+    count = db.query(func.count(FIR.id)).scalar() or 0
+    return f"FIR-{str(count + 1).zfill(5)}"
+
+
 class FIRCreate(BaseModel):
     incidentType: str
-    incidentDate: datetime
+    incidentDate: str
     incidentTime: Optional[str] = None
     location: str
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    description: str
+    description: Optional[str] = None
     complainantName: str
     complainantPhone: Optional[str] = None
     complainantEmail: Optional[str] = None
     complainantAddress: Optional[str] = None
     accusedName: Optional[str] = None
     accusedDescription: Optional[str] = None
-    registeredById: str
+    registeredById: Optional[str] = None   # optional; set server-side when auth is added
     zoneId: Optional[str] = None
     patrolId: Optional[str] = None
-    evidence: Optional[list] = None
-    witnesses: Optional[list] = None
+
 
 class FIRUpdate(BaseModel):
     status: Optional[str] = None
-    assignedToId: Optional[str] = None
     investigationNotes: Optional[str] = None
     closureReason: Optional[str] = None
 
+
 @router.get("/")
-async def get_firs(
+def get_firs(
     status: Optional[str] = None,
-    incidentType: Optional[str] = None
+    incidentType: Optional[str] = None,
+    db: Session = Depends(get_db),
 ):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        where = {}
-        if status:
-            where["status"] = status.upper()
-        if incidentType:
-            where["incidentType"] = incidentType
-        
-        firs = await prisma.fir.find_many(
-            where=where,
-            include={
-                "registeredBy": True,
-                "assignedTo": True,
-                "zone": True,
-                "patrol": True,
-                "complaints": True
-            },
-            order={"createdAt": "desc"}
-        )
-        return firs
-    finally:
-        await prisma.disconnect()
+    q = db.query(FIR)
+    if status:
+        q = q.filter(FIR.status == status.upper())
+    if incidentType:
+        q = q.filter(FIR.incident_type == incidentType)
+    firs = q.order_by(FIR.created_at.desc()).all()
+    return [f.to_dict() for f in firs]
+
 
 @router.get("/stats")
-async def get_fir_stats():
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        total = await prisma.fir.count()
-        draft = await prisma.fir.count(where={"status": "DRAFT"})
-        filed = await prisma.fir.count(where={"status": "FILED"})
-        investigating = await prisma.fir.count(where={"status": "UNDER_INVESTIGATION"})
-        closed = await prisma.fir.count(where={"status": "CLOSED"})
-        
-        # Get counts by type
-        all_firs = await prisma.fir.find_many()
-        type_counts = {}
-        for f in all_firs:
-            type_counts[f.incidentType] = type_counts.get(f.incidentType, 0) + 1
-        
-        return {
-            "total": total,
-            "draft": draft,
-            "filed": filed,
-            "underInvestigation": investigating,
-            "closed": closed,
-            "byType": type_counts
-        }
-    finally:
-        await prisma.disconnect()
+def get_fir_stats(db: Session = Depends(get_db)):
+    total = db.query(func.count(FIR.id)).scalar() or 0
+    filed = db.query(func.count(FIR.id)).filter(FIR.status == FIRStatus.FILED.value).scalar() or 0
+    investigating = db.query(func.count(FIR.id)).filter(
+        FIR.status == FIRStatus.UNDER_INVESTIGATION.value
+    ).scalar() or 0
+    closed = db.query(func.count(FIR.id)).filter(FIR.status == FIRStatus.CLOSED.value).scalar() or 0
+    return {"total": total, "filed": filed, "underInvestigation": investigating, "closed": closed}
+
 
 @router.get("/recent")
-async def get_recent_firs(limit: int = 10):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        firs = await prisma.fir.find_many(
-            take=limit,
-            order={"createdAt": "desc"},
-            include={
-                "registeredBy": True,
-                "zone": True
-            }
-        )
-        return firs
-    finally:
-        await prisma.disconnect()
+def get_recent_firs(limit: int = 10, db: Session = Depends(get_db)):
+    firs = db.query(FIR).order_by(FIR.created_at.desc()).limit(limit).all()
+    return [f.to_dict() for f in firs]
+
 
 @router.get("/{fir_id}")
-async def get_fir(fir_id: str):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        fir = await prisma.fir.find_unique(
-            where={"id": fir_id},
-            include={
-                "registeredBy": True,
-                "assignedTo": True,
-                "zone": True,
-                "patrol": True,
-                "complaints": True
-            }
-        )
-        if not fir:
-            raise HTTPException(status_code=404, detail="FIR not found")
-        return fir
-    finally:
-        await prisma.disconnect()
+def get_fir(fir_id: str, db: Session = Depends(get_db)):
+    fir = db.query(FIR).filter(FIR.id == fir_id).first()
+    if not fir:
+        raise HTTPException(status_code=404, detail="FIR not found")
+    return fir.to_dict()
+
 
 @router.post("/")
-async def create_fir(data: FIRCreate):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        # Generate FIR number
-        count = await prisma.fir.count()
-        year = datetime.now().year
-        fir_number = f"FIR-{year}-{str(count + 1).zfill(3)}"
-        
-        fir = await prisma.fir.create(
-            data={
-                "firNumber": fir_number,
-                "incidentType": data.incidentType,
-                "incidentDate": data.incidentDate,
-                "incidentTime": data.incidentTime,
-                "location": data.location,
-                "latitude": data.latitude,
-                "longitude": data.longitude,
-                "description": data.description,
-                "complainantName": data.complainantName,
-                "complainantPhone": data.complainantPhone,
-                "complainantEmail": data.complainantEmail,
-                "complainantAddress": data.complainantAddress,
-                "accusedName": data.accusedName,
-                "accusedDescription": data.accusedDescription,
-                "registeredById": data.registeredById,
-                "zoneId": data.zoneId,
-                "patrolId": data.patrolId,
-                "evidence": data.evidence,
-                "witnesses": data.witnesses,
-                "status": "FILED"
-            },
-            include={
-                "registeredBy": True,
-                "zone": True
-            }
-        )
-        
-        # Create alert for new FIR
-        await prisma.alert.create(
-            data={
-                "type": "FIR",
-                "message": f"New FIR filed - {data.incidentType} at {data.location}",
-                "priority": "HIGH",
-                "zoneId": data.zoneId,
-                "patrolId": data.patrolId,
-                "createdById": data.registeredById
-            }
-        )
-        
-        return fir
-    finally:
-        await prisma.disconnect()
+def create_fir(data: FIRCreate, db: Session = Depends(get_db)):
+    fir = FIR(
+        fir_number=_next_fir_number(db),
+        incident_type=data.incidentType,
+        incident_date=datetime.fromisoformat(data.incidentDate),
+        incident_time=data.incidentTime,
+        location=data.location,
+        latitude=data.latitude,
+        longitude=data.longitude,
+        description=data.description,
+        complainant_name=data.complainantName,
+        complainant_phone=data.complainantPhone,
+        complainant_email=data.complainantEmail,
+        complainant_address=data.complainantAddress,
+        accused_name=data.accusedName,
+        accused_description=data.accusedDescription,
+        registered_by_id=data.registeredById,
+        zone_id=data.zoneId,
+        patrol_id=data.patrolId,
+        status=FIRStatus.FILED.value,
+    )
+    db.add(fir)
+    db.commit()
+    db.refresh(fir)
+    return fir.to_dict()
+
 
 @router.patch("/{fir_id}")
-async def update_fir(fir_id: str, data: FIRUpdate):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        update_data = {}
-        if data.status:
-            update_data["status"] = data.status.upper()
-            if data.status.upper() == "CLOSED":
-                update_data["closedAt"] = datetime.now()
-        if data.assignedToId:
-            update_data["assignedToId"] = data.assignedToId
-        if data.investigationNotes:
-            update_data["investigationNotes"] = data.investigationNotes
-        if data.closureReason:
-            update_data["closureReason"] = data.closureReason
-        
-        fir = await prisma.fir.update(
-            where={"id": fir_id},
-            data=update_data,
-            include={
-                "registeredBy": True,
-                "assignedTo": True,
-                "zone": True
-            }
-        )
-        return fir
-    finally:
-        await prisma.disconnect()
+def update_fir(fir_id: str, data: FIRUpdate, db: Session = Depends(get_db)):
+    fir = db.query(FIR).filter(FIR.id == fir_id).first()
+    if not fir:
+        raise HTTPException(status_code=404, detail="FIR not found")
+    if data.status:
+        fir.status = data.status.upper()
+        if data.status.upper() == FIRStatus.CLOSED.value:
+            fir.closed_at = datetime.utcnow()
+    if data.investigationNotes:
+        fir.investigation_notes = data.investigationNotes
+    if data.closureReason:
+        fir.closure_reason = data.closureReason
+    fir.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(fir)
+    return fir.to_dict()
+
 
 @router.post("/{fir_id}/assign")
-async def assign_fir(fir_id: str, officer_id: str):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        fir = await prisma.fir.update(
-            where={"id": fir_id},
-            data={
-                "assignedToId": officer_id,
-                "status": "UNDER_INVESTIGATION"
-            },
-            include={
-                "assignedTo": True
-            }
-        )
-        return fir
-    finally:
-        await prisma.disconnect()
+def assign_fir(fir_id: str, officer_id: str, db: Session = Depends(get_db)):
+    fir = db.query(FIR).filter(FIR.id == fir_id).first()
+    if not fir:
+        raise HTTPException(status_code=404, detail="FIR not found")
+    fir.assigned_to_id = officer_id
+    fir.status = FIRStatus.UNDER_INVESTIGATION.value
+    db.commit()
+    return fir.to_dict()

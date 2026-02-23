@@ -15,7 +15,8 @@ import {
   LogOut,
   Car,
   ChevronRight,
-  ChevronLeft
+  ChevronLeft,
+  Activity,
 } from "lucide-react"
 import Dock, { type DockItemData } from "@/components/dock"
 
@@ -26,6 +27,7 @@ const navItems = [
   { href: "/admin/patrols", label: "Patrols", icon: Car },
   { href: "/admin/officers", label: "Officers", icon: Users },
   { href: "/admin/monitoring", label: "Monitoring", icon: Radio },
+  { href: "/admin/crowd", label: "Crowd AI", icon: Activity },
   { href: "/admin/complaints", label: "Complaints", icon: Bell },
   { href: "/admin/settings", label: "Settings", icon: Settings },
 ]
@@ -72,7 +74,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <Shield className="h-5 w-5 text-primary-foreground" />
             </div>
             <div>
-              <span className="text-lg font-bold text-foreground tracking-tight">CityShield</span>
+              <span className="text-lg font-bold text-foreground tracking-tight">JanRakshAI</span>
               <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">Admin Portal</p>
             </div>
           </div>

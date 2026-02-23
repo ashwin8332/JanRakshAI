@@ -45,9 +45,9 @@ export default function ComplaintsAlerts() {
         alertsAPI.getAll({ limit: 20 }),
         complaintsAPI.getStats()
       ])
-      setComplaints(complaintsData)
-      setAlerts(alertsData)
-      setStats(statsData)
+      setComplaints(Array.isArray(complaintsData) ? complaintsData : [])
+      setAlerts(Array.isArray(alertsData) ? alertsData : [])
+      setStats(statsData ?? null)
     } catch (err) {
       console.error("Failed to fetch data:", err)
     } finally {

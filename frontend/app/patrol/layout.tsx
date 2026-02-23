@@ -19,7 +19,7 @@ import Dock, { type DockItemData } from "@/components/dock"
 
 const navItems = [
   { href: "/patrol", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/patrol/route", label: "Route", icon: Navigation },
+  { href: "/patrol/routes", label: "Route", icon: Navigation },
   { href: "/patrol/fir", label: "FIR", icon: FileText },
   { href: "/patrol/bodycam", label: "Bodycam", icon: Video },
   { href: "/patrol/alerts", label: "Alerts", icon: AlertTriangle },
@@ -68,7 +68,7 @@ export default function PatrolLayout({ children }: { children: React.ReactNode }
               <Shield className="h-5 w-5 text-primary-foreground" />
             </div>
             <div>
-              <span className="text-lg font-bold text-foreground tracking-tight">CityShield</span>
+              <span className="text-lg font-bold text-foreground tracking-tight">JanRakshAI</span>
               <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">Patrol Unit</p>
             </div>
           </div>

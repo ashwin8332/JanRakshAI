@@ -1,10 +1,17 @@
-from fastapi import APIRouter, HTTPException
-from prisma import Prisma
+"""Zones Router – SQLAlchemy"""
+
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
+import json
+
+from database import get_db
+from models import Zone
 
 router = APIRouter(prefix="/api/zones", tags=["zones"])
+
 
 class ZoneCreate(BaseModel):
     zoneId: str
@@ -20,130 +27,89 @@ class ZoneCreate(BaseModel):
     riskBase: float
     crimeRates: dict
 
-class ZoneResponse(BaseModel):
-    id: str
-    zoneId: str
-    name: str
-    coords: list
-    type: str
-    popDensity: int
-    crowdBase: float
-    lighting: float
-    cctvDensity: float
-    policeScore: float
-    patrolFreq: int
-    riskBase: float
-    crimeRates: dict
-    riskScore: Optional[float]
-    createdAt: datetime
 
-@router.get("/", response_model=List[ZoneResponse])
-async def get_zones():
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        zones = await prisma.zone.find_many(
-            order={"riskBase": "desc"}
-        )
-        return zones
-    finally:
-        await prisma.disconnect()
+@router.get("/")
+def get_zones(db: Session = Depends(get_db)):
+    zones = db.query(Zone).order_by(Zone.risk_base.desc()).all()
+    return [z.to_dict() for z in zones]
+
 
 @router.get("/{zone_id}")
-async def get_zone(zone_id: str):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        zone = await prisma.zone.find_unique(
-            where={"id": zone_id},
-            include={
-                "patrols": {"include": {"officers": True}},
-                "complaints": True,
-                "firs": True
-            }
-        )
-        if not zone:
-            raise HTTPException(status_code=404, detail="Zone not found")
-        return zone
-    finally:
-        await prisma.disconnect()
+def get_zone(zone_id: str, db: Session = Depends(get_db)):
+    from sqlalchemy import or_
+    zone = db.query(Zone).filter(
+        or_(Zone.id == zone_id, Zone.zone_id == zone_id)
+    ).first()
+    if not zone:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    return zone.to_dict()
 
-@router.post("/", response_model=ZoneResponse)
-async def create_zone(zone: ZoneCreate):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        new_zone = await prisma.zone.create(
-            data={
-                "zoneId": zone.zoneId,
-                "name": zone.name,
-                "coords": zone.coords,
-                "type": zone.type.upper(),
-                "popDensity": zone.popDensity,
-                "crowdBase": zone.crowdBase,
-                "lighting": zone.lighting,
-                "cctvDensity": zone.cctvDensity,
-                "policeScore": zone.policeScore,
-                "patrolFreq": zone.patrolFreq,
-                "riskBase": zone.riskBase,
-                "crimeRates": zone.crimeRates
-            }
-        )
-        return new_zone
-    finally:
-        await prisma.disconnect()
+
+@router.post("/")
+def create_zone(data: ZoneCreate, db: Session = Depends(get_db)):
+    zone = Zone(
+        zone_id=data.zoneId,
+        name=data.name,
+        coords=data.coords,
+        type=data.type.upper(),
+        pop_density=data.popDensity,
+        crowd_base=data.crowdBase,
+        lighting=data.lighting,
+        cctv_density=data.cctvDensity,
+        police_score=data.policeScore,
+        patrol_freq=data.patrolFreq,
+        risk_base=data.riskBase,
+        crime_rates=data.crimeRates,
+    )
+    db.add(zone)
+    db.commit()
+    db.refresh(zone)
+    return zone.to_dict()
+
 
 @router.post("/seed")
-async def seed_zones_from_json():
-    """Seed zones from zones.json file"""
-    import json
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        with open("dataset/zones.json", "r") as f:
-            data = json.load(f)
-        
-        created = 0
-        for zone_data in data["zones"]:
-            existing = await prisma.zone.find_unique(
-                where={"zoneId": zone_data["zone_id"]}
+def seed_zones(db: Session = Depends(get_db)):
+    """Seed zones from zones.json"""
+    import os
+    json_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "dataset", "zones.json")
+    if not os.path.exists(json_path):
+        # Try alternative path
+        json_path = os.path.join(os.path.dirname(__file__), "..", "dataset", "zones.json")
+    
+    with open(json_path, "r") as f:
+        data = json.load(f)
+
+    created = 0
+    for zd in data["zones"]:
+        existing = db.query(Zone).filter(Zone.zone_id == zd["zone_id"]).first()
+        if not existing:
+            zone = Zone(
+                zone_id=zd["zone_id"],
+                name=zd["name"],
+                coords=zd["coords"],
+                type=zd["type"].upper(),
+                pop_density=zd["pop_density"],
+                crowd_base=zd["crowd_base"],
+                lighting=zd["lighting"],
+                cctv_density=zd["cctv_density"],
+                police_score=zd["police_score"],
+                patrol_freq=zd["patrol_freq"],
+                risk_base=zd["risk_base"],
+                crime_rates=zd["base_crime_rates"],
             )
-            if not existing:
-                await prisma.zone.create(
-                    data={
-                        "zoneId": zone_data["zone_id"],
-                        "name": zone_data["name"],
-                        "coords": zone_data["coords"],
-                        "type": zone_data["type"].upper(),
-                        "popDensity": zone_data["pop_density"],
-                        "crowdBase": zone_data["crowd_base"],
-                        "lighting": zone_data["lighting"],
-                        "cctvDensity": zone_data["cctv_density"],
-                        "policeScore": zone_data["police_score"],
-                        "patrolFreq": zone_data["patrol_freq"],
-                        "riskBase": zone_data["risk_base"],
-                        "crimeRates": zone_data["base_crime_rates"]
-                    }
-                )
-                created += 1
-        
-        return {"message": f"Seeded {created} zones", "total": len(data["zones"])}
-    finally:
-        await prisma.disconnect()
+            db.add(zone)
+            created += 1
+    db.commit()
+    return {"message": f"Seeded {created} zones", "total": len(data["zones"])}
+
 
 @router.patch("/{zone_id}/risk-score")
-async def update_risk_score(zone_id: str, risk_score: float):
-    """Update zone risk score (for AI/ML integration)"""
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        zone = await prisma.zone.update(
-            where={"id": zone_id},
-            data={
-                "riskScore": risk_score,
-                "lastUpdated": datetime.now()
-            }
-        )
-        return zone
-    finally:
-        await prisma.disconnect()
+def update_risk_score(zone_id: str, risk_score: float, db: Session = Depends(get_db)):
+    zone = db.query(Zone).filter(Zone.id == zone_id).first()
+    if not zone:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    zone.risk_score = risk_score
+    zone.last_updated = datetime.utcnow()
+    db.commit()
+    db.refresh(zone)
+    return zone.to_dict()

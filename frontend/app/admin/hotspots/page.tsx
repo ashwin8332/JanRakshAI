@@ -235,54 +235,26 @@ export default function HotspotAnalysis() {
     }
   }, [selectedZone])
 
-  // Load Google Maps API
+  // Wait for Google Maps API (loaded globally from layout.tsx)
   useEffect(() => {
-    console.log("🚀 Starting Google Maps load...")
-    
-    const loadMaps = async () => {
+    const waitForMaps = async () => {
       try {
-        const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
-        console.log("🔑 API Key:", apiKey ? `${apiKey.slice(0, 15)}...` : "NOT FOUND")
-        
-        if (!apiKey) {
-          throw new Error("Google Maps API key not configured")
+        // Google Maps script is loaded globally from layout.tsx
+        // Just wait for it to be available
+        if (typeof window !== 'undefined' && window.google?.maps) {
+          setMapsApiLoaded(true)
+          return
         }
 
-        // Check if script exists
-        const existingScript = document.querySelector('script[src*="maps.googleapis.com"]')
-        
-        if (!existingScript) {
-          console.log("📜 Loading Google Maps script...")
-          await new Promise<void>((resolve, reject) => {
-            const script = document.createElement("script")
-            const callbackName = `__gmapsCallback_${Date.now()}`
-            script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=visualization&callback=${callbackName}`
-            script.async = true
-            
-            ;(window as any)[callbackName] = () => {
-              console.log("✅ Google Maps callback fired")
-              delete (window as any)[callbackName]
-              resolve()
-            }
-            
-            script.onerror = () => reject(new Error("Failed to load Google Maps"))
-            document.head.appendChild(script)
-          })
-        } else {
-          console.log("⏳ Waiting for existing script...")
-          await waitForGoogleMaps(15000)
-        }
-        
-        console.log("✅ Google Maps API loaded!")
+        await waitForGoogleMaps(15000)
         setMapsApiLoaded(true)
-        
       } catch (err) {
-        console.error("❌ Maps load error:", err)
+        console.error("Maps load error:", err)
         setError(err instanceof Error ? err.message : "Failed to load maps")
       }
     }
     
-    loadMaps()
+    waitForMaps()
     fetchData()
   }, [fetchData])
 

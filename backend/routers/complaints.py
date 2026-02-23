@@ -1,10 +1,24 @@
-from fastapi import APIRouter, HTTPException
-from prisma import Prisma
+"""Complaints Router – SQLAlchemy"""
+
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.orm import Session
+from sqlalchemy import func
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Optional
 from datetime import datetime
 
+from database import get_db
+from models import Complaint, ComplaintStatus, ComplaintPriority
+
 router = APIRouter(prefix="/api/complaints", tags=["complaints"])
+
+_complaint_counter = 0
+
+
+def _next_complaint_number(db: Session) -> str:
+    count = db.query(func.count(Complaint.id)).scalar() or 0
+    return f"CMP-{str(count + 1).zfill(5)}"
+
 
 class ComplaintCreate(BaseModel):
     type: str
@@ -12,219 +26,119 @@ class ComplaintCreate(BaseModel):
     location: str
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    priority: str = "LOW"
+    priority: Optional[str] = "LOW"
     reporterName: Optional[str] = None
     reporterPhone: Optional[str] = None
     reporterEmail: Optional[str] = None
-    isAnonymous: bool = False
+    isAnonymous: Optional[bool] = False
     zoneId: Optional[str] = None
+
 
 class ComplaintUpdate(BaseModel):
     status: Optional[str] = None
     priority: Optional[str] = None
     handlerId: Optional[str] = None
-    resolution: Optional[str] = None
-    zoneId: Optional[str] = None
+
 
 @router.get("/")
-async def get_complaints(
+def get_complaints(
     status: Optional[str] = None,
     priority: Optional[str] = None,
-    type: Optional[str] = None
+    type: Optional[str] = None,
+    db: Session = Depends(get_db),
 ):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        where = {}
-        if status:
-            where["status"] = status.upper()
-        if priority:
-            where["priority"] = priority.upper()
-        if type:
-            where["type"] = type
-        
-        complaints = await prisma.complaint.find_many(
-            where=where,
-            include={
-                "handler": True,
-                "zone": True,
-                "linkedFir": True
-            },
-            order={"createdAt": "desc"}
-        )
-        return complaints
-    finally:
-        await prisma.disconnect()
+    q = db.query(Complaint)
+    if status:
+        q = q.filter(Complaint.status == status.upper())
+    if priority:
+        q = q.filter(Complaint.priority == priority.upper())
+    if type:
+        q = q.filter(Complaint.type == type)
+    complaints = q.order_by(Complaint.created_at.desc()).all()
+    return [c.to_dict() for c in complaints]
+
 
 @router.get("/stats")
-async def get_complaint_stats():
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        total = await prisma.complaint.count()
-        open_count = await prisma.complaint.count(where={"status": "OPEN"})
-        investigating = await prisma.complaint.count(where={"status": "INVESTIGATING"})
-        resolved = await prisma.complaint.count(where={"status": "RESOLVED"})
-        
-        # Get counts by type
-        all_complaints = await prisma.complaint.find_many()
-        type_counts = {}
-        for c in all_complaints:
-            type_counts[c.type] = type_counts.get(c.type, 0) + 1
-        
-        return {
-            "total": total,
-            "open": open_count,
-            "investigating": investigating,
-            "resolved": resolved,
-            "byType": type_counts
-        }
-    finally:
-        await prisma.disconnect()
+def get_stats(db: Session = Depends(get_db)):
+    total = db.query(func.count(Complaint.id)).scalar() or 0
+    open_count = db.query(func.count(Complaint.id)).filter(
+        Complaint.status == ComplaintStatus.OPEN.value
+    ).scalar() or 0
+    investigating = db.query(func.count(Complaint.id)).filter(
+        Complaint.status == ComplaintStatus.INVESTIGATING.value
+    ).scalar() or 0
+    resolved = db.query(func.count(Complaint.id)).filter(
+        Complaint.status == ComplaintStatus.RESOLVED.value
+    ).scalar() or 0
+    return {"total": total, "open": open_count, "investigating": investigating, "resolved": resolved}
+
 
 @router.get("/{complaint_id}")
-async def get_complaint(complaint_id: str):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        complaint = await prisma.complaint.find_unique(
-            where={"id": complaint_id},
-            include={
-                "handler": True,
-                "zone": True,
-                "linkedFir": True
-            }
-        )
-        if not complaint:
-            raise HTTPException(status_code=404, detail="Complaint not found")
-        return complaint
-    finally:
-        await prisma.disconnect()
+def get_complaint(complaint_id: str, db: Session = Depends(get_db)):
+    c = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    return c.to_dict()
+
 
 @router.post("/")
-async def create_complaint(data: ComplaintCreate):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        # Generate complaint number
-        count = await prisma.complaint.count()
-        complaint_number = f"C-{str(count + 1).zfill(3)}"
-        
-        complaint = await prisma.complaint.create(
-            data={
-                "complaintNumber": complaint_number,
-                "type": data.type,
-                "description": data.description,
-                "location": data.location,
-                "latitude": data.latitude,
-                "longitude": data.longitude,
-                "priority": data.priority.upper(),
-                "reporterName": data.reporterName,
-                "reporterPhone": data.reporterPhone,
-                "reporterEmail": data.reporterEmail,
-                "isAnonymous": data.isAnonymous,
-                "zoneId": data.zoneId
-            },
-            include={
-                "zone": True
-            }
-        )
-        return complaint
-    finally:
-        await prisma.disconnect()
+def create_complaint(data: ComplaintCreate, db: Session = Depends(get_db)):
+    complaint = Complaint(
+        complaint_number=_next_complaint_number(db),
+        type=data.type,
+        description=data.description,
+        location=data.location,
+        latitude=data.latitude,
+        longitude=data.longitude,
+        priority=data.priority or ComplaintPriority.LOW.value,
+        reporter_name=data.reporterName,
+        reporter_phone=data.reporterPhone,
+        reporter_email=data.reporterEmail,
+        is_anonymous=data.isAnonymous or False,
+        zone_id=data.zoneId,
+    )
+    db.add(complaint)
+    db.commit()
+    db.refresh(complaint)
+    return complaint.to_dict()
+
 
 @router.patch("/{complaint_id}")
-async def update_complaint(complaint_id: str, data: ComplaintUpdate):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        update_data = {}
-        if data.status:
-            update_data["status"] = data.status.upper()
-            if data.status.upper() == "RESOLVED":
-                update_data["resolvedAt"] = datetime.now()
-        if data.priority:
-            update_data["priority"] = data.priority.upper()
-        if data.handlerId:
-            update_data["handlerId"] = data.handlerId
-        if data.resolution:
-            update_data["resolution"] = data.resolution
-        if data.zoneId:
-            update_data["zoneId"] = data.zoneId
-        
-        complaint = await prisma.complaint.update(
-            where={"id": complaint_id},
-            data=update_data,
-            include={
-                "handler": True,
-                "zone": True
-            }
-        )
-        return complaint
-    finally:
-        await prisma.disconnect()
+def update_complaint(complaint_id: str, data: ComplaintUpdate, db: Session = Depends(get_db)):
+    c = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    if data.status:
+        c.status = data.status.upper()
+    if data.priority:
+        c.priority = data.priority.upper()
+    if data.handlerId:
+        c.handler_id = data.handlerId
+    c.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(c)
+    return c.to_dict()
+
 
 @router.post("/{complaint_id}/resolve")
-async def resolve_complaint(complaint_id: str, resolution: str):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        complaint = await prisma.complaint.update(
-            where={"id": complaint_id},
-            data={
-                "status": "RESOLVED",
-                "resolution": resolution,
-                "resolvedAt": datetime.now()
-            }
-        )
-        return complaint
-    finally:
-        await prisma.disconnect()
+def resolve_complaint(complaint_id: str, resolution: str, db: Session = Depends(get_db)):
+    c = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    c.status = ComplaintStatus.RESOLVED.value
+    c.resolution = resolution
+    c.resolved_at = datetime.utcnow()
+    db.commit()
+    return c.to_dict()
+
 
 @router.post("/{complaint_id}/escalate")
-async def escalate_to_fir(complaint_id: str, officer_id: str):
-    """Escalate complaint to FIR"""
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        complaint = await prisma.complaint.find_unique(
-            where={"id": complaint_id}
-        )
-        if not complaint:
-            raise HTTPException(status_code=404, detail="Complaint not found")
-        
-        # Create FIR from complaint
-        fir_count = await prisma.fir.count()
-        year = datetime.now().year
-        fir_number = f"FIR-{year}-{str(fir_count + 1).zfill(3)}"
-        
-        fir = await prisma.fir.create(
-            data={
-                "firNumber": fir_number,
-                "incidentType": complaint.type,
-                "incidentDate": complaint.createdAt,
-                "location": complaint.location,
-                "latitude": complaint.latitude,
-                "longitude": complaint.longitude,
-                "description": complaint.description,
-                "complainantName": complaint.reporterName or "Anonymous",
-                "complainantPhone": complaint.reporterPhone,
-                "complainantEmail": complaint.reporterEmail,
-                "registeredById": officer_id,
-                "zoneId": complaint.zoneId,
-                "status": "FILED"
-            }
-        )
-        
-        # Link FIR to complaint
-        await prisma.complaint.update(
-            where={"id": complaint_id},
-            data={
-                "linkedFirId": fir.id,
-                "status": "CLOSED"
-            }
-        )
-        
-        return fir
-    finally:
-        await prisma.disconnect()
+def escalate_complaint(complaint_id: str, officer_id: str, db: Session = Depends(get_db)):
+    c = db.query(Complaint).filter(Complaint.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    c.handler_id = officer_id
+    c.status = ComplaintStatus.INVESTIGATING.value
+    c.priority = ComplaintPriority.HIGH.value
+    db.commit()
+    return c.to_dict()

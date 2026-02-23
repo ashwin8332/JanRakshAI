@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect, useRef } from "react"
 import { 
   Video, 
   VideoOff,
@@ -16,22 +16,30 @@ import { Button } from "@/components/ui/button"
 export default function BodycamControl() {
   const [isRecording, setIsRecording] = useState(false)
   const [recordingTime, setRecordingTime] = useState(0)
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Cleanup interval on unmount
+  useEffect(() => {
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current)
+    }
+  }, [])
 
   const toggleRecording = () => {
     if (!isRecording) {
       setIsRecording(true)
       // Start timer
-      const interval = setInterval(() => {
+      intervalRef.current = setInterval(() => {
         setRecordingTime(t => t + 1)
       }, 1000)
-      // Store interval ID for cleanup
-      ;(window as Window & { recordingInterval?: ReturnType<typeof setInterval> }).recordingInterval = interval
     } else {
       setIsRecording(false)
       setRecordingTime(0)
       // Clear timer
-      const interval = (window as Window & { recordingInterval?: ReturnType<typeof setInterval> }).recordingInterval
-      if (interval) clearInterval(interval)
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+        intervalRef.current = null
+      }
     }
   }
 

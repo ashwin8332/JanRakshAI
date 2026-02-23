@@ -1,161 +1,110 @@
-from fastapi import APIRouter, HTTPException
-from prisma import Prisma
+"""Alerts Router – SQLAlchemy"""
+
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.orm import Session
+from sqlalchemy import func
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Optional
 from datetime import datetime
+
+from database import get_db
+from models import Alert, AlertType, ComplaintPriority
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
+
 class AlertCreate(BaseModel):
-    type: str  # EMERGENCY, HOTSPOT, SYSTEM, FIR, PATROL, COMPLAINT
+    type: str
     message: str
-    priority: str = "MEDIUM"
+    priority: Optional[str] = "MEDIUM"
     zoneId: Optional[str] = None
     patrolId: Optional[str] = None
     createdById: Optional[str] = None
     metadata: Optional[dict] = None
 
+
 @router.get("/")
-async def get_alerts(
+def get_alerts(
     acknowledged: Optional[bool] = None,
     type: Optional[str] = None,
-    limit: int = 50
+    limit: int = 50,
+    db: Session = Depends(get_db),
 ):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        where = {}
-        if acknowledged is not None:
-            where["acknowledged"] = acknowledged
-        if type:
-            where["type"] = type.upper()
-        
-        alerts = await prisma.alert.find_many(
-            where=where,
-            take=limit,
-            include={
-                "zone": True,
-                "patrol": True,
-                "createdBy": True
-            },
-            order={"createdAt": "desc"}
-        )
-        return alerts
-    finally:
-        await prisma.disconnect()
+    q = db.query(Alert)
+    if acknowledged is not None:
+        q = q.filter(Alert.acknowledged == acknowledged)
+    if type:
+        q = q.filter(Alert.type == type.upper())
+    alerts = q.order_by(Alert.created_at.desc()).limit(limit).all()
+    return [a.to_dict() for a in alerts]
+
 
 @router.get("/unacknowledged")
-async def get_unacknowledged_alerts():
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        alerts = await prisma.alert.find_many(
-            where={"acknowledged": False},
-            include={
-                "zone": True,
-                "patrol": True
-            },
-            order={"createdAt": "desc"}
-        )
-        return alerts
-    finally:
-        await prisma.disconnect()
+def get_unacknowledged(db: Session = Depends(get_db)):
+    alerts = db.query(Alert).filter(Alert.acknowledged == False).order_by(Alert.created_at.desc()).all()
+    return [a.to_dict() for a in alerts]
+
 
 @router.get("/count")
-async def get_alert_counts():
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        total = await prisma.alert.count()
-        unacknowledged = await prisma.alert.count(where={"acknowledged": False})
-        emergency = await prisma.alert.count(where={"type": "EMERGENCY", "acknowledged": False})
-        
-        return {
-            "total": total,
-            "unacknowledged": unacknowledged,
-            "emergency": emergency
-        }
-    finally:
-        await prisma.disconnect()
+def get_counts(db: Session = Depends(get_db)):
+    total = db.query(func.count(Alert.id)).scalar() or 0
+    unacknowledged = db.query(func.count(Alert.id)).filter(Alert.acknowledged == False).scalar() or 0
+    emergency = db.query(func.count(Alert.id)).filter(
+        Alert.type == AlertType.EMERGENCY.value, Alert.acknowledged == False
+    ).scalar() or 0
+    return {"total": total, "unacknowledged": unacknowledged, "emergency": emergency}
+
 
 @router.post("/")
-async def create_alert(data: AlertCreate):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        alert = await prisma.alert.create(
-            data={
-                "type": data.type.upper(),
-                "message": data.message,
-                "priority": data.priority.upper(),
-                "zoneId": data.zoneId,
-                "patrolId": data.patrolId,
-                "createdById": data.createdById,
-                "metadata": data.metadata
-            },
-            include={
-                "zone": True,
-                "patrol": True
-            }
-        )
-        return alert
-    finally:
-        await prisma.disconnect()
+def create_alert(data: AlertCreate, db: Session = Depends(get_db)):
+    alert = Alert(
+        type=data.type.upper(),
+        message=data.message,
+        priority=data.priority or ComplaintPriority.MEDIUM.value,
+        zone_id=data.zoneId,
+        patrol_id=data.patrolId,
+        created_by_id=data.createdById,
+        metadata_json=data.metadata,
+    )
+    db.add(alert)
+    db.commit()
+    db.refresh(alert)
+    return alert.to_dict()
+
 
 @router.post("/{alert_id}/acknowledge")
-async def acknowledge_alert(alert_id: str, officer_id: Optional[str] = None):
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        alert = await prisma.alert.update(
-            where={"id": alert_id},
-            data={
-                "acknowledged": True,
-                "acknowledgedAt": datetime.now(),
-                "acknowledgedById": officer_id
-            }
-        )
-        return alert
-    finally:
-        await prisma.disconnect()
+def acknowledge_alert(alert_id: str, officer_id: Optional[str] = None, db: Session = Depends(get_db)):
+    alert = db.query(Alert).filter(Alert.id == alert_id).first()
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    alert.acknowledged = True
+    alert.acknowledged_at = datetime.utcnow()
+    if officer_id:
+        alert.acknowledged_by_id = officer_id
+    db.commit()
+    return alert.to_dict()
+
 
 @router.post("/acknowledge-all")
-async def acknowledge_all_alerts():
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        result = await prisma.alert.update_many(
-            where={"acknowledged": False},
-            data={
-                "acknowledged": True,
-                "acknowledgedAt": datetime.now()
-            }
-        )
-        return {"acknowledged": result.count}
-    finally:
-        await prisma.disconnect()
+def acknowledge_all(db: Session = Depends(get_db)):
+    now = datetime.utcnow()
+    count = db.query(Alert).filter(Alert.acknowledged == False).update(
+        {"acknowledged": True, "acknowledged_at": now}
+    )
+    db.commit()
+    return {"acknowledged": count}
+
 
 @router.post("/emergency")
-async def create_emergency_alert(
-    message: str,
-    patrol_id: Optional[str] = None,
-    zone_id: Optional[str] = None,
-    officer_id: Optional[str] = None
-):
-    """Quick endpoint for emergency alerts"""
-    prisma = Prisma()
-    await prisma.connect()
-    try:
-        alert = await prisma.alert.create(
-            data={
-                "type": "EMERGENCY",
-                "message": message,
-                "priority": "HIGH",
-                "patrolId": patrol_id,
-                "zoneId": zone_id,
-                "createdById": officer_id
-            }
-        )
-        return alert
-    finally:
-        await prisma.disconnect()
+def create_emergency(message: str, patrol_id: Optional[str] = None, zone_id: Optional[str] = None, db: Session = Depends(get_db)):
+    alert = Alert(
+        type=AlertType.EMERGENCY.value,
+        message=message,
+        priority=ComplaintPriority.HIGH.value,
+        patrol_id=patrol_id,
+        zone_id=zone_id,
+    )
+    db.add(alert)
+    db.commit()
+    db.refresh(alert)
+    return alert.to_dict()

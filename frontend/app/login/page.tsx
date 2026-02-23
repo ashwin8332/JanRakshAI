@@ -1,6 +1,6 @@
 "use client"
 
-import React from "react"
+import React, { Suspense } from "react"
 
 import { useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
@@ -13,12 +13,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 
 type Role = "admin" | "police-leader"
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const isDemo = searchParams.get("demo") === "true"
   
-  const [email, setEmail] = useState(isDemo ? "admin@cityshield.gov" : "")
+  const [email, setEmail] = useState(isDemo ? "admin@janrakshai.gov" : "")
   const [password, setPassword] = useState(isDemo ? "demo123" : "")
   const [role, setRole] = useState<Role>("admin")
   const [showPassword, setShowPassword] = useState(false)
@@ -46,7 +46,7 @@ export default function LoginPage() {
   const handleDemoLogin = async (selectedRole: Role) => {
     setIsLoading(true)
     localStorage.setItem("userRole", selectedRole)
-    localStorage.setItem("userEmail", selectedRole === "admin" ? "admin@cityshield.gov" : "officer@cityshield.gov")
+    localStorage.setItem("userEmail", selectedRole === "admin" ? "admin@janrakshai.gov" : "officer@janrakshai.gov")
     
     await new Promise(resolve => setTimeout(resolve, 500))
     
@@ -58,31 +58,41 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen h-screen flex bg-white overflow-hidden">
+    <div className="min-h-screen h-screen flex bg-background overflow-hidden">
       {/* Left Section - Image with theme background */}
-      <div className="hidden lg:flex w-1/2 bg-gradient-to-br from-cyan-50 to-blue-50 relative items-center justify-start overflow-visible">
-        <div className="absolute inset-0 opacity-40 overflow-hidden">
-          <div className="absolute top-10 left-10 w-72 h-72 bg-cyan-300 rounded-full mix-blend-multiply filter blur-3xl"></div>
-          <div className="absolute bottom-10 right-10 w-72 h-72 bg-blue-300 rounded-full mix-blend-multiply filter blur-3xl"></div>
+      <div className="hidden lg:flex w-1/2 bg-gradient-to-br from-slate-900 to-indigo-950 relative items-center justify-start overflow-visible">
+        <div className="absolute inset-0 opacity-30 overflow-hidden">
+          <div className="absolute top-10 left-10 w-72 h-72 bg-indigo-600 rounded-full mix-blend-screen filter blur-3xl"></div>
+          <div className="absolute bottom-10 right-10 w-72 h-72 bg-orange-500 rounded-full mix-blend-screen filter blur-3xl"></div>
         </div>
         <div className="relative z-12 w-full h-full flex items-center justify-start px-0">
           <img
             src="/login.png"
-            alt="CrimeWise Analyst"
+            alt="JanRakshAI Analyst"
             className="w-185 max-w-none h-auto object-contain translate-x-18"
             style={{
-              filter: "drop-shadow(0 25px 50px rgba(0, 0, 0, 0.15))",
+              filter: "drop-shadow(0 25px 50px rgba(0, 0, 0, 0.4))",
             }}
           />
         </div>
       </div>
 
       {/* Right Section - Login Form */}
-      <div className="w-full lg:w-1/2 flex flex-col items-center justify-center px-6 lg:px-8 overflow-hidden">
+      <div className="w-full lg:w-1/2 flex flex-col items-center justify-center px-6 lg:px-8 overflow-hidden bg-card">
         <div className="w-full max-w-md">
           {/* Logo */}
-          <Link href="/" className="mb-8 flex items-center justify-center gap-2">
-
+          <Link href="/" className="mb-8 flex items-center justify-center gap-3 group">
+            <div className="relative h-12 w-12 rounded-full overflow-hidden ring-2 ring-orange-400/60 group-hover:ring-orange-400 transition-all duration-300 shadow-lg shadow-orange-500/20">
+              <img src="/logo.svg" alt="JanRakshAI" className="h-full w-full object-cover" />
+            </div>
+            <div>
+              <span className="text-xl font-bold text-foreground tracking-tight">
+                JanRaksh<span className="text-orange-400">AI</span>
+              </span>
+              <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-[0.2em] -mt-0.5">
+                Smart Safety Intelligence
+              </p>
+            </div>
           </Link>
 
           <Card className="border-border">
@@ -208,5 +218,17 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-pulse text-muted-foreground">Loading...</div>
+      </div>
+    }>
+      <LoginForm />
+    </Suspense>
   )
 }
