@@ -1,1 +1,1 @@
-## JanRakshAI
+## JanRaksh AI
