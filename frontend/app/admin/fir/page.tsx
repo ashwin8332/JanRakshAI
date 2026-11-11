@@ -41,7 +41,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { firsAPI, zonesAPI, officersAPI } from "@/lib/api"
+import { firsAPI, zonesAPI, officersAPI, errorMessage } from "@/lib/api"
+import { toast } from "sonner"
 
 // Types
 interface FIR {
@@ -122,7 +123,7 @@ export default function FIRManagement() {
       setZones(Array.isArray(zonesData) ? zonesData : [])
       setOfficers(Array.isArray(officersData) ? officersData : [])
     } catch (err) {
-      console.error("Failed to fetch data:", err)
+      toast.error(errorMessage(err, "Could not load FIRs."))
       setError("Failed to load data")
     } finally {
       setLoading(false)
@@ -161,9 +162,10 @@ export default function FIRManagement() {
         accusedName: "",
         zoneId: "",
       })
+      toast.success("FIR registered")
       fetchData()
     } catch (err) {
-      console.error("Failed to create FIR:", err)
+      toast.error(errorMessage(err, "Could not register the FIR."))
     }
   }
 

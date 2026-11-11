@@ -1,332 +1,225 @@
 "use client"
 
-import React, { useEffect, useRef } from "react"
-
-import { 
-  AlertTriangle, 
-  ShieldAlert, 
-  ShieldCheck, 
-  Car, 
-  FileText, 
-  TrendingUp,
-  MapPin,
-  Clock,
-  ArrowUpRight,
-  ArrowDownRight
-} from "lucide-react"
+import React, { useMemo } from "react"
 import Link from "next/link"
+import {
+  Activity, AlertTriangle, Bell, Car, Clock, FileText, MapPin, RefreshCw, ShieldAlert, ShieldCheck, TrendingUp, Users,
+} from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import CityMap, { type HeatPoint, type MapPolygon, riskColor, zonePoints } from "@/components/city-map"
+import { EmptyState, ErrorState, ListSkeleton, PageHeader, StatCard } from "@/components/page-states"
+import { alertsAPI, firsAPI, hotspotsAPI, patrolsAPI, zonesAPI } from "@/lib/api"
+import { percent, timeAgo, titleCase } from "@/lib/format"
+import { useApi } from "@/lib/use-api"
+import type { Alert, Patrol, Zone } from "@/app/api/index"
 
-// Mock data
-const stats = {
-  activeHotspots: 12,
-  mediumRiskZones: 24,
-  safeZones: 89,
-  patrolsActive: 18,
-  firsToday: 34,
-  firsWeek: 187,
+interface DashboardData {
+  zones: Zone[]
+  activePatrols: Patrol[]
+  firStats: { total: number; lastSevenDays: number; last24Hours: number; underInvestigation: number }
+  alerts: Alert[]
+  crimes: { latitude: number; longitude: number; severity: number }[]
 }
 
-const recentAlerts = [
-  { id: 1, type: "hotspot", message: "New high-risk zone detected in Sector 7", time: "5 min ago", severity: "high" },
-  { id: 2, type: "patrol", message: "Unit P-12 requesting backup at Main Street", time: "12 min ago", severity: "medium" },
-  { id: 3, type: "fir", message: "New FIR filed - Vehicle theft", time: "28 min ago", severity: "low" },
-  { id: 4, type: "complaint", message: "Noise complaint escalated - Downtown area", time: "45 min ago", severity: "low" },
-]
+async function loadDashboard(): Promise<DashboardData> {
+  const [zones, activePatrols, firStats, alerts, crimes] = await Promise.all([
+    zonesAPI.getAll(),
+    patrolsAPI.getActive(),
+    firsAPI.getStats(),
+    alertsAPI.getAll({ limit: 6 }),
+    hotspotsAPI.getCrimes(1500).catch(() => []),
+  ])
+  return { zones, activePatrols, firStats, alerts, crimes }
+}
 
-const topRiskyZones = [
-  { name: "Sector 7 - Industrial Area", risk: 87, trend: "up" },
-  { name: "Downtown Market", risk: 72, trend: "down" },
-  { name: "Railway Station", risk: 68, trend: "up" },
-  { name: "Sector 15 - Residential", risk: 54, trend: "stable" },
-]
+const priorityDot: Record<string, string> = {
+  HIGH: "bg-destructive",
+  MEDIUM: "bg-amber-500",
+  LOW: "bg-muted-foreground",
+}
 
 export default function AdminDashboard() {
-  const mapRef = useRef<HTMLDivElement>(null)
-  const mapInstanceRef = useRef<google.maps.Map | null>(null)
+  const { data, error, loading, updatedAt, reload } = useApi(loadDashboard, [], { pollMs: 60_000 })
 
-  // Initialize map with heatmap data
-  useEffect(() => {
-    const initializeMap = () => {
-      if (!mapRef.current || !window.google) return
-
-      const CITY_CENTER = { lat: 19.08, lng: 72.88 } // Mumbai coordinates
-      
-      const map = new google.maps.Map(mapRef.current, {
-        center: CITY_CENTER,
-        zoom: 12,
-        mapTypeControl: true,
-        streetViewControl: false,
-        fullscreenControl: true,
-      })
-
-      mapInstanceRef.current = map
-
-      // Sample heatmap data points based on the risky zones
-      const heatmapData = [
-        // Sector 7 - Industrial Area (High Risk - 87)
-        { lat: 19.04, lng: 72.82, weight: 0.87 },
-        { lat: 19.045, lng: 72.825, weight: 0.87 },
-        { lat: 19.035, lng: 72.815, weight: 0.85 },
-        
-        // Downtown Market (Risk - 72)
-        { lat: 19.09, lng: 72.89, weight: 0.72 },
-        { lat: 19.095, lng: 72.895, weight: 0.70 },
-        
-        // Railway Station (Risk - 68)
-        { lat: 19.075, lng: 72.880, weight: 0.68 },
-        { lat: 19.08, lng: 72.875, weight: 0.68 },
-        
-        // Sector 15 - Residential (Risk - 54)
-        { lat: 19.12, lng: 72.92, weight: 0.54 },
-        { lat: 19.125, lng: 72.925, weight: 0.52 },
-        
-        // Additional scattered data points
-        { lat: 19.055, lng: 72.835, weight: 0.60 },
-        { lat: 19.100, lng: 72.870, weight: 0.55 },
-        { lat: 19.065, lng: 72.905, weight: 0.48 },
-      ]
-
-      // Create heatmap layer
-      const heatmap = new google.maps.visualization.HeatmapLayer({
-        data: heatmapData.map(point => ({
-          location: new google.maps.LatLng(point.lat, point.lng),
-          weight: point.weight
-        })),
-        map: map,
-        radius: 35,
-        maxIntensity: 1,
-      })
-
-      return () => {
-        heatmap.setMap(null)
-      }
+  const zoneRisk = (z: Zone) => z.riskScore ?? z.riskBase ?? 0
+  const counts = useMemo(() => {
+    const zones = data?.zones ?? []
+    return {
+      high: zones.filter((z) => zoneRisk(z) >= 0.6).length,
+      medium: zones.filter((z) => zoneRisk(z) >= 0.3 && zoneRisk(z) < 0.6).length,
+      low: zones.filter((z) => zoneRisk(z) < 0.3).length,
     }
+  }, [data?.zones])
 
-    const timer = setTimeout(() => {
-      initializeMap()
-    }, 100)
-
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <div className="p-4 lg:p-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Command Center</h1>
-          <p className="text-muted-foreground">City overview at a glance</p>
-        </div>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Clock className="h-4 w-4" />
-          Last updated: Just now
-        </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <StatCard
-          label="Active Hotspots"
-          value={stats.activeHotspots}
-          icon={<AlertTriangle className="h-4 w-4" />}
-          variant="danger"
-        />
-        <StatCard
-          label="Medium Risk"
-          value={stats.mediumRiskZones}
-          icon={<ShieldAlert className="h-4 w-4" />}
-          variant="warning"
-        />
-        <StatCard
-          label="Safe Zones"
-          value={stats.safeZones}
-          icon={<ShieldCheck className="h-4 w-4" />}
-          variant="success"
-        />
-        <StatCard
-          label="Patrols Active"
-          value={stats.patrolsActive}
-          icon={<Car className="h-4 w-4" />}
-          variant="primary"
-        />
-        <StatCard
-          label="FIRs Today"
-          value={stats.firsToday}
-          icon={<FileText className="h-4 w-4" />}
-          variant="default"
-        />
-        <StatCard
-          label="FIRs This Week"
-          value={stats.firsWeek}
-          icon={<TrendingUp className="h-4 w-4" />}
-          variant="default"
-        />
-      </div>
-
-      {/* Main Content Grid */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Map Placeholder */}
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-lg">City Heatmap</CardTitle>
-            <Link href="/admin/hotspots">
-              <Button variant="ghost" size="sm" className="text-primary">
-                View Full Map
-              </Button>
-            </Link>
-          </CardHeader>
-          <CardContent>
-            <div 
-              ref={mapRef}
-              className="relative h-[300px] rounded-lg bg-muted overflow-hidden"
-            />
-          </CardContent>
-        </Card>
-
-        {/* Alerts Panel */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-lg">Recent Alerts</CardTitle>
-            <Link href="/admin/complaints">
-              <Button variant="ghost" size="sm" className="text-primary">
-                View All
-              </Button>
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {recentAlerts.map((alert) => (
-              <div key={alert.id} className="flex gap-3 rounded-lg border border-border p-3">
-                <div className={`mt-0.5 h-2 w-2 rounded-full shrink-0 ${
-                  alert.severity === "high" ? "bg-destructive" :
-                  alert.severity === "medium" ? "bg-warning" : "bg-muted-foreground"
-                }`} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm text-foreground leading-tight">{alert.message}</p>
-                  <p className="text-xs text-muted-foreground mt-1">{alert.time}</p>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Bottom Grid */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Top Risky Zones */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-lg">Top Risky Zones</CardTitle>
-            <Link href="/admin/hotspots">
-              <Button variant="ghost" size="sm" className="text-primary">
-                Analyze
-              </Button>
-            </Link>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              {topRiskyZones.map((zone, i) => (
-                <div key={i} className="flex items-center gap-4">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-sm font-medium text-muted-foreground">
-                    {i + 1}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">{zone.name}</p>
-                    <div className="mt-1 h-2 w-full rounded-full bg-muted overflow-hidden">
-                      <div 
-                        className={`h-full rounded-full ${
-                          zone.risk >= 70 ? "bg-destructive" :
-                          zone.risk >= 50 ? "bg-warning" : "bg-success"
-                        }`}
-                        style={{ width: `${zone.risk}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 text-sm">
-                    <span className={`font-medium ${
-                      zone.risk >= 70 ? "text-destructive" :
-                      zone.risk >= 50 ? "text-warning" : "text-success"
-                    }`}>
-                      {zone.risk}%
-                    </span>
-                    {zone.trend === "up" && <ArrowUpRight className="h-3 w-3 text-destructive" />}
-                    {zone.trend === "down" && <ArrowDownRight className="h-3 w-3 text-success" />}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Quick Actions */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Quick Actions</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3">
-            <Link href="/admin/fir">
-              <Button variant="outline" className="w-full h-auto py-4 flex-col gap-2 bg-transparent">
-                <FileText className="h-5 w-5" />
-                <span className="text-xs">FIR Management</span>
-              </Button>
-            </Link>
-            <Link href="/admin/hotspots">
-              <Button variant="outline" className="w-full h-auto py-4 flex-col gap-2 bg-transparent">
-                <MapPin className="h-5 w-5" />
-                <span className="text-xs">Hotspot Analysis</span>
-              </Button>
-            </Link>
-            <Link href="/admin/patrols">
-              <Button variant="outline" className="w-full h-auto py-4 flex-col gap-2 bg-transparent">
-                <Car className="h-5 w-5" />
-                <span className="text-xs">Patrol Management</span>
-              </Button>
-            </Link>
-            <Link href="/admin/officers">
-              <Button variant="outline" className="w-full h-auto py-4 flex-col gap-2 bg-transparent">
-                <AlertTriangle className="h-5 w-5" />
-                <span className="text-xs">Officers</span>
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+  const topZones = useMemo(
+    () => [...(data?.zones ?? [])].sort((a, b) => zoneRisk(b) - zoneRisk(a)).slice(0, 5),
+    [data?.zones],
   )
-}
 
-function StatCard({ 
-  label, 
-  value, 
-  icon, 
-  variant 
-}: { 
-  label: string
-  value: number
-  icon: React.ReactNode
-  variant: "danger" | "warning" | "success" | "primary" | "default"
-}) {
-  const colors = {
-    danger: "bg-destructive/10 text-destructive",
-    warning: "bg-warning/10 text-warning-foreground",
-    success: "bg-success/10 text-success",
-    primary: "bg-primary/10 text-primary",
-    default: "bg-muted text-muted-foreground",
-  }
+  const heat: HeatPoint[] = useMemo(
+    () => (data?.crimes ?? []).map((c) => [c.latitude, c.longitude, Math.min(1, (c.severity || 1) / 4)]),
+    [data?.crimes],
+  )
+
+  const polygons: MapPolygon[] = useMemo(
+    () =>
+      (data?.zones ?? []).map((z) => ({
+        id: z.id,
+        points: zonePoints(z.coords),
+        color: riskColor(zoneRisk(z)),
+        fillOpacity: 0.08,
+        tooltip: `${z.name} · risk ${percent(zoneRisk(z))}`,
+      })),
+    [data?.zones],
+  )
 
   return (
-    <Card>
-      <CardContent className="p-3">
-        <div className="flex items-center gap-3">
-          <div className={`flex h-9 w-9 items-center justify-center rounded-lg shrink-0 ${colors[variant]}`}>
-            {icon}
+    <div className="space-y-6 p-4 lg:p-6">
+      <PageHeader
+        title="Command Center"
+        description="Live city overview: zone risk, patrols, FIRs and alerts"
+        actions={
+          <>
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Clock className="h-3.5 w-3.5" />
+              {updatedAt ? `Updated ${timeAgo(updatedAt)}` : "Loading…"}
+            </span>
+            <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
+              <RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
+            </Button>
+          </>
+        }
+      />
+
+      {error && !data ? (
+        <ErrorState message={error} onRetry={reload} />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-6">
+            <StatCard label="High risk" value={counts.high} icon={<AlertTriangle className="h-5 w-5" />} tone="danger" loading={!data} />
+            <StatCard label="Medium risk" value={counts.medium} icon={<ShieldAlert className="h-5 w-5" />} tone="warning" loading={!data} />
+            <StatCard label="Low risk" value={counts.low} icon={<ShieldCheck className="h-5 w-5" />} tone="success" loading={!data} />
+            <StatCard label="Active patrols" value={data?.activePatrols.length ?? 0} icon={<Car className="h-5 w-5" />} tone="primary" loading={!data} />
+            <StatCard label="FIRs (24 h)" value={data?.firStats.last24Hours ?? 0} icon={<FileText className="h-5 w-5" />} loading={!data} />
+            <StatCard label="FIRs (7 days)" value={data?.firStats.lastSevenDays ?? 0} icon={<TrendingUp className="h-5 w-5" />} loading={!data} />
           </div>
-          <div className="min-w-0">
-            <p className="text-xl font-bold text-foreground leading-none">{value}</p>
-            <p className="text-xs text-muted-foreground mt-0.5 truncate">{label}</p>
+
+          <div className="grid gap-6 lg:grid-cols-3">
+            <Card className="lg:col-span-2">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0">
+                <div>
+                  <CardTitle className="text-lg">Crime heatmap</CardTitle>
+                  <p className="text-xs text-muted-foreground">Historical incidents weighted by severity, with zone risk outlines</p>
+                </div>
+                <Button variant="ghost" size="sm" className="text-primary" asChild>
+                  <Link href="/admin/hotspots">Full map</Link>
+                </Button>
+              </CardHeader>
+              <CardContent>
+                <CityMap className="h-[320px] sm:h-[380px]" heat={heat} polygons={polygons} fitToData ariaLabel="City crime heatmap" />
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-lg">Recent alerts</CardTitle>
+                <Button variant="ghost" size="sm" className="text-primary" asChild>
+                  <Link href="/admin/complaints">View all</Link>
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {!data ? (
+                  <ListSkeleton rows={4} />
+                ) : data.alerts.length === 0 ? (
+                  <EmptyState icon={Bell} title="No alerts" description="New emergency and system alerts will appear here." />
+                ) : (
+                  data.alerts.map((alert) => (
+                    <div key={alert.id} className="flex gap-3 rounded-lg border border-border p-3">
+                      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${priorityDot[alert.priority] ?? "bg-muted-foreground"}`} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm leading-snug text-foreground">{alert.message}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">{titleCase(alert.type)}</Badge>
+                          <span>{timeAgo(alert.createdAt)}</span>
+                          {alert.acknowledged && <span className="text-emerald-600 dark:text-emerald-400">Acknowledged</span>}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
           </div>
-        </div>
-      </CardContent>
-    </Card>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0">
+                <CardTitle className="text-lg">Highest-risk zones</CardTitle>
+                <Button variant="ghost" size="sm" className="text-primary" asChild>
+                  <Link href="/admin/hotspots">Analyze</Link>
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {!data ? (
+                  <ListSkeleton rows={5} />
+                ) : topZones.length === 0 ? (
+                  <EmptyState icon={MapPin} title="No zones yet" description="Zones are seeded automatically when the API starts." />
+                ) : (
+                  <ol className="space-y-4">
+                    {topZones.map((zone, i) => {
+                      const risk = zoneRisk(zone)
+                      return (
+                        <li key={zone.id} className="flex items-center gap-4">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted text-sm font-medium text-muted-foreground">
+                            {i + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="truncate text-sm font-medium text-foreground">{zone.name}</p>
+                              <span className="text-xs text-muted-foreground">{titleCase(zone.type)}</span>
+                            </div>
+                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted">
+                              <div className="h-full rounded-full" style={{ width: `${Math.round(risk * 100)}%`, background: riskColor(risk) }} />
+                            </div>
+                          </div>
+                          <span className="w-12 text-right text-sm font-semibold tabular-nums" style={{ color: riskColor(risk) }}>
+                            {percent(risk)}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">Quick actions</CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 gap-3">
+                {[
+                  { href: "/admin/patrols", label: "AI patrol planning", icon: Car },
+                  { href: "/admin/fir", label: "FIR management", icon: FileText },
+                  { href: "/admin/hotspots", label: "Hotspot analysis", icon: MapPin },
+                  { href: "/admin/crowd", label: "Crowd forecast", icon: Activity },
+                  { href: "/admin/officers", label: "Officers", icon: Users },
+                  { href: "/admin/complaints", label: "Complaints", icon: Bell },
+                ].map((a) => (
+                  <Button key={a.href} variant="outline" className="h-auto flex-col gap-2 py-4" asChild>
+                    <Link href={a.href}>
+                      <a.icon className="h-5 w-5 text-primary" />
+                      <span className="text-xs">{a.label}</span>
+                    </Link>
+                  </Button>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
   )
 }

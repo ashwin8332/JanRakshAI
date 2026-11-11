@@ -21,8 +21,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { complaintsAPI, alertsAPI } from "@/lib/api"
+import { complaintsAPI, alertsAPI, errorMessage } from "@/lib/api"
 import type { Complaint, Alert } from "@/app/api/index"
+import { toast } from "sonner"
 
 export default function ComplaintsAlerts() {
   const [activeTab, setActiveTab] = useState<"complaints" | "alerts">("complaints")
@@ -49,7 +50,7 @@ export default function ComplaintsAlerts() {
       setAlerts(Array.isArray(alertsData) ? alertsData : [])
       setStats(statsData ?? null)
     } catch (err) {
-      console.error("Failed to fetch data:", err)
+      toast.error(errorMessage(err, "Could not load complaints."))
     } finally {
       setLoading(false)
     }
@@ -60,21 +61,34 @@ export default function ComplaintsAlerts() {
   }, [statusFilter, priorityFilter])
 
   const handleResolve = async (id: string) => {
-    const resolution = prompt("Enter resolution notes:")
-    if (resolution) {
+    const resolution = prompt("Enter resolution notes:")?.trim()
+    if (!resolution) return
+    try {
       await complaintsAPI.resolve(id, resolution)
+      toast.success("Complaint resolved")
       fetchData()
+    } catch (err) {
+      toast.error(errorMessage(err))
     }
   }
 
   const handleAcknowledge = async (id: string) => {
-    await alertsAPI.acknowledge(id)
-    fetchData()
+    try {
+      await alertsAPI.acknowledge(id)
+      fetchData()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
   }
 
   const handleMarkAllRead = async () => {
-    await alertsAPI.acknowledgeAll()
-    fetchData()
+    try {
+      const res = await alertsAPI.acknowledgeAll()
+      toast.success(`${res?.acknowledged ?? 0} alert(s) acknowledged`)
+      fetchData()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
   }
 
   const formatTime = (dateStr: string) => {

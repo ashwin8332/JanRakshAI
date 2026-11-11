@@ -15,7 +15,7 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   if (!mounted) {
     return (
-      <Button variant="ghost" size="icon" className={`h-9 w-9 ${className}`}>
+      <Button variant="ghost" size="icon" className={`h-9 w-9 ${className ?? ""}`} aria-label="Toggle theme">
         <Sun className="h-4 w-4" />
       </Button>
     )
@@ -25,8 +25,10 @@ export function ThemeToggle({ className }: { className?: string }) {
     <Button
       variant="ghost"
       size="icon"
-      className={`h-9 w-9 ${className}`}
+      className={`h-9 w-9 ${className ?? ""}`}
       onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+      aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+      title={resolvedTheme === "dark" ? "Light theme" : "Dark theme"}
     >
       {resolvedTheme === "dark" ? (
         <Sun className="h-4 w-4" />

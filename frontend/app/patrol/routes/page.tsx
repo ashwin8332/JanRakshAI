@@ -1,6 +1,11 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useMemo } from "react"
+import CityMap, { type LatLng, type MapMarker, type MapPolygon, type MapPolyline, levelColor, zonePoints } from "@/components/city-map"
+import { getSession } from "@/lib/auth"
+import { toast } from "sonner"
+import { errorMessage } from "@/lib/api"
+import { EmptyState } from "@/components/page-states"
 import { 
   MapPin, 
   Navigation,
@@ -20,7 +25,8 @@ import {
   Target,
   Zap,
   ChevronRight,
-  BarChart3
+  BarChart3,
+  PartyPopper,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -83,10 +89,6 @@ export default function PatrolRoute() {
   const [zoneTimeline, setZoneTimeline] = useState<ZoneTimeline | null>(null)
   const [currentHour, setCurrentHour] = useState(new Date().getHours())
   
-  const mapRef = useRef<HTMLDivElement>(null)
-  const mapInstanceRef = useRef<google.maps.Map | null>(null)
-  const polylineRef = useRef<google.maps.Polyline | null>(null)
-  const markersRef = useRef<google.maps.Marker[]>([])
 
   const completedCount = checkpoints.filter(c => c.completed).length
 
@@ -96,11 +98,13 @@ export default function PatrolRoute() {
       try {
         setLoading(true)
         
-        // Get active patrols
-        const patrolsData = await patrolsAPI.getActive()
-        const activePatrol = Array.isArray(patrolsData) && patrolsData.length > 0 
-          ? patrolsData[0] 
-          : null
+        // The signed-in officer's own active patrol; admins fall back to any active patrol
+        const mine: Patrol[] = await patrolsAPI.getMine()
+        let activePatrol: Patrol | null = mine.find((p) => p.status === "ACTIVE" || p.status === "PAUSED") ?? null
+        if (!activePatrol && getSession()?.user.role === "ADMIN") {
+          const all: Patrol[] = await patrolsAPI.getActive()
+          activePatrol = all[0] ?? null
+        }
         
         if (activePatrol) {
           setPatrol(activePatrol)
@@ -122,13 +126,10 @@ export default function PatrolRoute() {
           // Fetch zone timeline if we have a zone
           if (activePatrol.zoneId) {
             try {
-              const timeline = await predictionsAPI.getZoneTimeline(
-                activePatrol.zoneId,
-                new Date().toISOString().split('T')[0]
-              )
+              const timeline = await predictionsAPI.getZoneTimeline(activePatrol.zoneId)
               setZoneTimeline(timeline)
             } catch (err) {
-              console.error("Failed to fetch zone timeline:", err)
+              setZoneTimeline(null)
             }
           }
         }
@@ -138,7 +139,7 @@ export default function PatrolRoute() {
         setZones(Array.isArray(zonesData) ? zonesData : [])
         
       } catch (err) {
-        console.error("Failed to fetch patrol data:", err)
+        toast.error(errorMessage(err, "Could not load your patrol route."))
       } finally {
         setLoading(false)
       }
@@ -154,178 +155,82 @@ export default function PatrolRoute() {
     return () => clearInterval(interval)
   }, [])
 
-  // Initialize map
-  useEffect(() => {
-    const initializeMap = () => {
-      if (!mapRef.current || !window.google) return
+  // ── Map layers (free Leaflet / OpenStreetMap map) ─────────────────────
+  const routePoints: LatLng[] = useMemo(() => {
+    if (checkpoints.length > 0) return checkpoints.map((c) => [c.lat, c.lng] as LatLng)
+    return (routeData?.route_coords ?? []).map((c) => [c[0], c[1]] as LatLng)
+  }, [checkpoints, routeData])
 
-      // Default coordinates (Mumbai)
-      let routeCenter = { lat: 19.23, lng: 72.85 }
-      
-      // Calculate center from checkpoints or route data
-      if (checkpoints.length > 0) {
-        const lats = checkpoints.map(c => c.lat)
-        const lngs = checkpoints.map(c => c.lng)
-        routeCenter = {
-          lat: lats.reduce((a, b) => a + b, 0) / lats.length,
-          lng: lngs.reduce((a, b) => a + b, 0) / lngs.length
-        }
-      } else if (routeData?.route_coords && routeData.route_coords.length > 0) {
-        const lats = routeData.route_coords.map(c => c[0])
-        const lngs = routeData.route_coords.map(c => c[1])
-        routeCenter = {
-          lat: lats.reduce((a, b) => a + b, 0) / lats.length,
-          lng: lngs.reduce((a, b) => a + b, 0) / lngs.length
-        }
+  const routeMarkers: MapMarker[] = useMemo(() => {
+    const markers: MapMarker[] = checkpoints.map((cp, index) => {
+      const isCurrent = index === completedCount && !cp.completed
+      return {
+        id: `cp-${cp.id}-${index}`,
+        position: [cp.lat, cp.lng] as LatLng,
+        color: cp.completed ? "#22c55e" : isCurrent ? "#3b82f6" : "#94a3b8",
+        radius: isCurrent ? 10 : 8,
+        popup: {
+          title: cp.name,
+          badge: cp.completed
+            ? { text: "Completed", color: "#22c55e" }
+            : isCurrent ? { text: "Next checkpoint", color: "#3b82f6" } : { text: "Pending", color: "#94a3b8" },
+          rows: [["Checkpoint", `${index + 1} of ${checkpoints.length}`]] as [string, string][],
+        },
       }
-
-      const map = new google.maps.Map(mapRef.current, {
-        center: routeCenter,
-        zoom: 15,
-        mapTypeControl: true,
-        streetViewControl: false,
-        fullscreenControl: false,
-        styles: [
-          { featureType: "poi", stylers: [{ visibility: "off" }] }
-        ]
+    })
+    for (const zone of routeData?.assigned_zones ?? []) {
+      if (!zone.center) continue
+      markers.push({
+        id: `zone-${zone.zone_id}`,
+        position: [zone.center[0], zone.center[1]] as LatLng,
+        color: levelColor(zone.risk_level),
+        radius: 12,
+        popup: {
+          title: zone.zone_name,
+          badge: { text: `${zone.risk_level} risk`, color: levelColor(zone.risk_level) },
+          rows: [
+            ["Predicted", zone.predicted_crime],
+            ["Confidence", `${Math.round((zone.confidence || 0) * 100)}%`],
+          ] as [string, string][],
+        },
       })
-
-      mapInstanceRef.current = map
-
-      // Clear existing polyline
-      if (polylineRef.current) {
-        polylineRef.current.setMap(null)
-      }
-
-      // Draw route polyline
-      const routeCoords = checkpoints.length > 0
-        ? checkpoints.map(c => ({ lat: c.lat, lng: c.lng }))
-        : routeData?.route_coords?.map(c => ({ lat: c[0], lng: c[1] })) || []
-
-      if (routeCoords.length > 0) {
-        const polyline = new google.maps.Polyline({
-          path: routeCoords,
-          geodesic: true,
-          strokeColor: "#6366f1",
-          strokeOpacity: 0.8,
-          strokeWeight: 4,
-          map: map,
-        })
-        polylineRef.current = polyline
-      }
-
-      // Clear existing markers
-      markersRef.current.forEach(marker => marker.setMap(null))
-      markersRef.current = []
-
-      // Add checkpoint markers
-      checkpoints.forEach((checkpoint, index) => {
-        const isCompleted = checkpoint.completed
-        const isCurrent = index === completedCount && index < checkpoints.length
-
-        const marker = new google.maps.Marker({
-          position: { lat: checkpoint.lat, lng: checkpoint.lng },
-          map: map,
-          title: checkpoint.name,
-          icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 12,
-            fillColor: isCompleted ? "#10b981" : isCurrent ? "#f59e0b" : "#e5e7eb",
-            fillOpacity: 1,
-            strokeColor: isCompleted ? "#059669" : isCurrent ? "#d97706" : "#9ca3af",
-            strokeWeight: 3,
-          },
-        })
-
-        const infoWindow = new google.maps.InfoWindow({
-          content: `
-            <div style="padding:12px; max-width: 200px;">
-              <strong style="font-size: 14px;">${checkpoint.name}</strong>
-              <br/>
-              <span style="color: ${isCompleted ? '#10b981' : isCurrent ? '#f59e0b' : '#6b7280'}; font-size: 12px;">
-                ${isCompleted ? "✓ Visited" : isCurrent ? "⬤ Current" : "○ Pending"}
-              </span>
-              ${checkpoint.zone ? `<br/><span style="font-size: 11px; color: #6b7280;">Zone: ${checkpoint.zone}</span>` : ''}
-            </div>
-          `,
-        })
-
-        marker.addListener("click", () => {
-          infoWindow.open(map, marker)
-        })
-
-        markersRef.current.push(marker)
-      })
-
-      // Add zone markers for AI-assigned zones
-      if (routeData?.assigned_zones) {
-        routeData.assigned_zones.forEach(zone => {
-          const zoneMarker = new google.maps.Marker({
-            position: { lat: zone.center[0], lng: zone.center[1] },
-            map: map,
-            title: zone.zone_name,
-            icon: {
-              path: google.maps.SymbolPath.BACKWARD_CLOSED_ARROW,
-              scale: 6,
-              fillColor: zone.risk_level === 'High' || zone.risk_level === 'Critical' ? "#ef4444" : 
-                         zone.risk_level === 'Medium' ? "#f59e0b" : "#10b981",
-              fillOpacity: 0.8,
-              strokeColor: "#ffffff",
-              strokeWeight: 2,
-            },
-          })
-
-          const zoneInfo = new google.maps.InfoWindow({
-            content: `
-              <div style="padding:12px; max-width: 220px;">
-                <strong style="font-size: 14px;">${zone.zone_name}</strong>
-                <br/>
-                <span style="color: #ef4444; font-size: 12px;">⚠ ${zone.risk_level} Risk</span>
-                <br/>
-                <span style="font-size: 11px; color: #6b7280;">
-                  Predicted: ${zone.predicted_crime}
-                  <br/>
-                  Confidence: ${(zone.confidence * 100).toFixed(0)}%
-                </span>
-              </div>
-            `,
-          })
-
-          zoneMarker.addListener("click", () => {
-            zoneInfo.open(map, zoneMarker)
-          })
-
-          markersRef.current.push(zoneMarker)
-        })
-      }
     }
+    return markers
+  }, [checkpoints, completedCount, routeData])
 
-    const timer = setTimeout(() => {
-      initializeMap()
-    }, 100)
+  const routeLines: MapPolyline[] = useMemo(
+    () => (routePoints.length > 1 ? [{ id: "route", points: routePoints, color: "#3b82f6", weight: 4 }] : []),
+    [routePoints],
+  )
 
-    return () => clearTimeout(timer)
-  }, [checkpoints, routeData, completedCount])
+  const zonePolygon: MapPolygon[] = useMemo(() => {
+    const z = patrol?.zone
+    if (!z) return []
+    return [{ id: `zone-${z.id}`, points: zonePoints(z.coords), color: "#6366f1", fillOpacity: 0.1, tooltip: z.name }]
+  }, [patrol])
 
-  const handleCheckpointComplete = async (checkpointId: number) => {
+  // Checkpoints are completed in order (the server tracks a sequential count)
+  const handleCheckpointComplete = async (_checkpointId?: number) => {
     if (!patrol) return
-    
+    const nextIndex = checkpoints.findIndex((cp) => !cp.completed)
+    if (nextIndex === -1) return
     try {
       await patrolsAPI.completeCheckpoint(patrol.id)
-      setCheckpoints(prev => prev.map(cp => 
-        cp.id === checkpointId ? { ...cp, completed: true, time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) } : cp
-      ))
+      const time = new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+      setCheckpoints((prev) => prev.map((cp, i) => (i === nextIndex ? { ...cp, completed: true, time } : cp)))
+      toast.success(`Checked in at ${checkpoints[nextIndex].name}`)
     } catch (err) {
-      console.error("Failed to complete checkpoint:", err)
+      toast.error(errorMessage(err))
     }
   }
 
+
   const getRiskColor = (risk: string) => {
     switch (risk) {
-      case "Critical": return "bg-red-500/20 text-red-400 border-red-500/30"
-      case "High": return "bg-orange-500/20 text-orange-400 border-orange-500/30"
-      case "Medium": return "bg-yellow-500/20 text-yellow-400 border-yellow-500/30"
-      case "Low": return "bg-green-500/20 text-green-400 border-green-500/30"
+      case "Critical": return "bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30"
+      case "High": return "bg-orange-500/20 text-orange-600 dark:text-orange-400 border-orange-500/30"
+      case "Medium": return "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 border-yellow-500/30"
+      case "Low": return "bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30"
       default: return "bg-muted text-muted-foreground"
     }
   }
@@ -343,11 +248,23 @@ export default function PatrolRoute() {
     )
   }
 
+  if (!patrol) {
+    return (
+      <div className="mx-auto max-w-3xl p-4 lg:p-6">
+        <EmptyState
+          icon={Navigation}
+          title="No active patrol route"
+          description="When the command center assigns you a patrol, its route and checkpoints appear here."
+        />
+      </div>
+    )
+  }
+
   const currentPrediction = getCurrentPrediction()
   const isAIGenerated = routeData?.ai_generated || patrol?.patrolNumber?.startsWith("AI-")
 
   return (
-    <div className="p-4 space-y-4">
+    <div className="mx-auto max-w-5xl space-y-4 p-4 lg:p-6">
       {/* AI Badge for AI-Generated Routes */}
       {isAIGenerated && (
         <Card className="bg-gradient-to-r from-violet-600/10 via-indigo-600/10 to-purple-600/10 border-violet-500/20">
@@ -468,20 +385,14 @@ export default function PatrolRoute() {
       {/* Route Map */}
       <Card>
         <CardContent className="p-0">
-          <div 
-            ref={mapRef}
-            className="relative h-[400px] rounded-lg bg-muted overflow-hidden"
-          >
-            {/* Fallback if Google Maps not loaded */}
-            {(typeof window === 'undefined' || !window.google) && (
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="text-center">
-                  <MapPin className="h-12 w-12 mx-auto text-muted-foreground mb-2" />
-                  <p className="text-muted-foreground">Loading map...</p>
-                </div>
-              </div>
-            )}
-          </div>
+          <CityMap
+            className="h-[360px] rounded-lg border-0 sm:h-[420px]"
+            markers={routeMarkers}
+            polylines={routeLines}
+            polygons={zonePolygon}
+            fitToData
+            ariaLabel="Patrol route map"
+          />
         </CardContent>
       </Card>
 
@@ -562,17 +473,17 @@ export default function PatrolRoute() {
                       {checkpoint.completed && checkpoint.time && (
                         <p className="text-xs text-muted-foreground">Visited at {checkpoint.time}</p>
                       )}
-                      {checkpoint.zone && (
-                        <p className="text-xs text-muted-foreground">Zone: {checkpoint.zone}</p>
+                      {checkpoint.zone && zones.find((z) => z.id === checkpoint.zone) && (
+                        <p className="text-xs text-muted-foreground">Zone: {zones.find((z) => z.id === checkpoint.zone)?.name}</p>
                       )}
                     </div>
-                    {!checkpoint.completed && (
+                    {!checkpoint.completed && i === completedCount && (
                       <Button 
                         size="sm" 
                         variant="outline"
                         onClick={() => handleCheckpointComplete(checkpoint.id)}
                       >
-                        Mark Visited
+                        Mark visited
                       </Button>
                     )}
                   </div>
@@ -598,7 +509,7 @@ export default function PatrolRoute() {
               {zoneTimeline.zone_name} • {zoneTimeline.date}
               {zoneTimeline.is_holiday && (
                 <Badge variant="secondary" className="ml-2 text-xs">
-                  🎉 {zoneTimeline.holiday_name}
+                  <PartyPopper className="mr-1 h-3 w-3" /> {zoneTimeline.holiday_name}
                 </Badge>
               )}
             </CardDescription>

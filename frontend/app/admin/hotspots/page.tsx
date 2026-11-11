@@ -1,6 +1,10 @@
 "use client"
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
+import CityMap, { type HeatPoint, type LatLng, type MapMarker, type MapPolygon, zonePoints } from "@/components/city-map"
+import { titleCase } from "@/lib/format"
+import Link from "next/link"
+import { toast } from "sonner"
 import { 
   Search,
   MapPin, 
@@ -31,7 +35,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { zonesAPI, hotspotsAPI } from "@/lib/api"
+import { zonesAPI, hotspotsAPI, patrolsAPI, errorMessage } from "@/lib/api"
 import type { Zone } from "@/app/api/index"
 
 // Crime record from CSV
@@ -87,32 +91,6 @@ const BORIVALI_BOUNDS = {
 }
 const BORIVALI_CENTER = { lat: 19.23, lng: 72.86 }
 
-// Helper to wait for Google Maps
-function waitForGoogleMaps(timeout = 15000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (typeof window !== 'undefined' && window.google?.maps?.Map) {
-      console.log("✅ Google Maps already loaded")
-      resolve()
-      return
-    }
-
-    const startTime = Date.now()
-    const checkInterval = setInterval(() => {
-      if (window.google?.maps?.Map) {
-        console.log("✅ Google Maps API ready")
-        clearInterval(checkInterval)
-        resolve()
-        return
-      }
-
-      if (Date.now() - startTime > timeout) {
-        clearInterval(checkInterval)
-        reject(new Error(`Google Maps failed to load within ${timeout/1000}s`))
-      }
-    }, 200)
-  })
-}
-
 // Extract coordinates from zone coords field
 function getZoneCenter(coords: any): { lat: number; lng: number } {
   if (!coords) return BORIVALI_CENTER
@@ -163,21 +141,12 @@ export default function HotspotAnalysis() {
   
   // Loading state
   const [isLoading, setIsLoading] = useState(true)
-  const [mapReady, setMapReady] = useState(false)
-  const [mapsApiLoaded, setMapsApiLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   
   // Map refs
-  const mapRef = useRef<HTMLDivElement>(null)
-  const mapInstanceRef = useRef<google.maps.Map | null>(null)
-  const markersRef = useRef<google.maps.Marker[]>([])
-  const heatmapRef = useRef<google.maps.visualization.HeatmapLayer | null>(null)
-  const polygonsRef = useRef<google.maps.Polygon[]>([])
-  const initAttempted = useRef(false)
 
   // Fetch all data
   const fetchData = useCallback(async () => {
-    console.log("🔄 Fetching zones and crime data...")
     setIsLoading(true)
     setError(null)
     
@@ -189,7 +158,6 @@ export default function HotspotAnalysis() {
         hotspotsAPI.getCrimes()
       ])
       
-      console.log(`✅ Fetched ${zonesData?.length || 0} zones, ${crimesData?.length || 0} crimes`)
       
       // Process zones with crime stats
       const processedZones: ZoneWithStats[] = (zonesData || []).map((zone: Zone) => {
@@ -222,220 +190,110 @@ export default function HotspotAnalysis() {
       setCrimeSummary(summaryData)
       
       // Select first zone if none selected
-      if (processedZones.length > 0 && !selectedZone) {
+      // Pre-select the riskiest zone on large screens only (on phones the panel would cover the map)
+      if (processedZones.length > 0 && !selectedZone && window.innerWidth >= 1024) {
         setSelectedZone(processedZones[0])
         setBookmarkedIds([processedZones[0].id, processedZones[2]?.id].filter(Boolean))
       }
       
     } catch (err) {
-      console.error("❌ Error fetching data:", err)
+      console.error("Error fetching hotspot data:", err)
       setError("Failed to load data. Please ensure the backend is running.")
     } finally {
       setIsLoading(false)
     }
   }, [selectedZone])
 
-  // Wait for Google Maps API (loaded globally from layout.tsx)
   useEffect(() => {
-    const waitForMaps = async () => {
-      try {
-        // Google Maps script is loaded globally from layout.tsx
-        // Just wait for it to be available
-        if (typeof window !== 'undefined' && window.google?.maps) {
-          setMapsApiLoaded(true)
-          return
-        }
-
-        await waitForGoogleMaps(15000)
-        setMapsApiLoaded(true)
-      } catch (err) {
-        console.error("Maps load error:", err)
-        setError(err instanceof Error ? err.message : "Failed to load maps")
-      }
-    }
-    
-    waitForMaps()
     fetchData()
-  }, [fetchData])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-  // Initialize map once API is ready
-  useEffect(() => {
-    if (!mapsApiLoaded || !mapRef.current || initAttempted.current) return
-    
-    initAttempted.current = true
-    console.log("🗺️ Initializing map...")
-    
-    try {
-      const map = new google.maps.Map(mapRef.current, {
-        center: BORIVALI_CENTER,
-        zoom: 14,
-        restriction: {
-          latLngBounds: BORIVALI_BOUNDS,
-          strictBounds: false,
+  // ── Map layers (free Leaflet / OpenStreetMap map) ─────────────────────
+  const severityColor = (sev: number) =>
+    sev >= 4 ? "#ef4444" : sev >= 3 ? "#f97316" : sev >= 2 ? "#eab308" : "#22c55e"
+  const zoneColor = (level: string) => (level === "high" ? "#ef4444" : level === "medium" ? "#f59e0b" : "#22c55e")
+
+  const heatPoints: HeatPoint[] = useMemo(
+    () => (activeLayer === "heatmap" ? crimes.map((c) => [c.latitude, c.longitude, c.severity / 4] as HeatPoint) : []),
+    [crimes, activeLayer],
+  )
+
+  const mapMarkers: MapMarker[] = useMemo(() => {
+    if (activeLayer === "crimes") {
+      return crimes.slice(0, 800).map((crime) => ({
+        id: `crime-${crime.id}`,
+        position: [crime.latitude, crime.longitude] as LatLng,
+        color: severityColor(crime.severity),
+        radius: 3 + crime.severity,
+        popup: {
+          title: titleCase(crime.subtype),
+          subtitle: titleCase(crime.category),
+          rows: [
+            ["Date", (crime.timestamp || "").split(" ")[0] || "—"],
+            ["Hour", `${String(crime.hour).padStart(2, "0")}:00`],
+            ["Zone", titleCase(crime.zoneId)],
+            ["Severity", `${crime.severity}/4`],
+            ["Weather", titleCase(crime.weather)],
+          ] as [string, string][],
         },
-        mapTypeControl: true,
-        streetViewControl: false,
-        fullscreenControl: true,
-        zoomControl: true,
-        styles: [
-          { elementType: "geometry", stylers: [{ color: "#1a1a2e" }] },
-          { elementType: "labels.text.stroke", stylers: [{ color: "#1a1a2e" }] },
-          { elementType: "labels.text.fill", stylers: [{ color: "#8b8b8b" }] },
-          { featureType: "road", elementType: "geometry", stylers: [{ color: "#2d2d44" }] },
-          { featureType: "water", elementType: "geometry", stylers: [{ color: "#0e0e1a" }] },
-          { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] },
-        ]
+      }))
+    }
+    if (activeLayer === "zones") {
+      return zones.flatMap((zone) => {
+        const c = getZoneCenter(zone.coords)
+        return [{
+          id: `zone-${zone.id}`,
+          position: [c.lat, c.lng] as LatLng,
+          color: zoneColor(zone.riskLevel),
+          radius: zone.id === selectedZone?.id ? 14 : 10,
+          tooltip: `${zone.name} · ${Math.round((zone.riskBase || 0) * 100)}% risk`,
+          onClick: () => setSelectedZone(zone),
+        }]
       })
+    }
+    return []
+  }, [crimes, zones, activeLayer, selectedZone?.id])
 
-      mapInstanceRef.current = map
-      
-      map.addListener("idle", () => {
-        console.log("✅ Map ready!")
-        setMapReady(true)
+  const mapPolygons: MapPolygon[] = useMemo(
+    () =>
+      zones.map((zone) => ({
+        id: `poly-${zone.id}`,
+        points: zonePoints(zone.coords),
+        color: zoneColor(zone.riskLevel),
+        fillOpacity: zone.id === selectedZone?.id ? 0.35 : activeLayer === "zones" ? 0.18 : 0.05,
+        tooltip: zone.name,
+        onClick: () => setSelectedZone(zone),
+      })),
+    [zones, selectedZone?.id, activeLayer],
+  )
+
+  const mapFocus = useMemo(() => {
+    if (!selectedZone) return null
+    const c = getZoneCenter(selectedZone.coords)
+    return { position: [c.lat, c.lng] as LatLng, zoom: 16 }
+  }, [selectedZone])
+
+  const [deploying, setDeploying] = useState(false)
+  const deployPatrol = async (zone: ZoneWithStats) => {
+    setDeploying(true)
+    try {
+      const points = zonePoints(zone.coords).slice(0, 6)
+      const patrol = await patrolsAPI.create({
+        zoneId: zone.zoneId,
+        checkpoints: points.map(([lat, lng], i) => ({ id: i + 1, name: `${zone.name} - Point ${i + 1}`, lat, lng, zone: zone.id })),
+        totalCheckpoints: points.length,
+        routeData: { route_coords: points, patrolType: "Hotspot response" },
       })
-
-      // Trigger resize
-      setTimeout(() => {
-        google.maps.event.trigger(map, 'resize')
-        map.setCenter(BORIVALI_CENTER)
-      }, 100)
-      
+      toast.success(`Patrol ${patrol.patrolNumber} created for ${zone.name}`, {
+        description: "Assign officers to it from the Patrols page.",
+      })
     } catch (err) {
-      console.error("❌ Map init error:", err)
-      setError("Failed to initialize map")
+      toast.error(errorMessage(err, "Could not create the patrol."))
+    } finally {
+      setDeploying(false)
     }
-  }, [mapsApiLoaded])
-
-  // Update map visualization when data or layer changes
-  useEffect(() => {
-    if (!mapReady || !mapInstanceRef.current) return
-    
-    console.log(`🎨 Updating layer: ${activeLayer}`)
-    
-    // Clear existing
-    markersRef.current.forEach(m => m.setMap(null))
-    markersRef.current = []
-    
-    if (heatmapRef.current) {
-      heatmapRef.current.setMap(null)
-      heatmapRef.current = null
-    }
-    
-    polygonsRef.current.forEach(p => p.setMap(null))
-    polygonsRef.current = []
-    
-    const map = mapInstanceRef.current
-    
-    if (activeLayer === "heatmap") {
-      // Create heatmap from crime locations
-      if (crimes.length > 0) {
-        const heatmapData = crimes.map(crime => ({
-          location: new google.maps.LatLng(crime.latitude, crime.longitude),
-          weight: crime.severity / 4,
-        }))
-        
-        const heatmap = new google.maps.visualization.HeatmapLayer({
-          data: heatmapData,
-          map: map,
-          radius: 25,
-          maxIntensity: 1,
-          gradient: [
-            'rgba(0, 255, 0, 0)',
-            'rgba(0, 255, 0, 0.6)',
-            'rgba(255, 255, 0, 0.8)',
-            'rgba(255, 128, 0, 0.9)',
-            'rgba(255, 0, 0, 1)'
-          ]
-        })
-        heatmapRef.current = heatmap
-        console.log(`🔥 Heatmap created with ${crimes.length} points`)
-      }
-      
-    } else if (activeLayer === "crimes") {
-      // Show individual crime markers
-      const limitedCrimes = crimes.slice(0, 500) // Limit for performance
-      
-      limitedCrimes.forEach(crime => {
-        const color = crime.severity >= 4 ? "#ef4444" : 
-                      crime.severity >= 3 ? "#f59e0b" : 
-                      crime.severity >= 2 ? "#eab308" : "#22c55e"
-        
-        const marker = new google.maps.Marker({
-          position: { lat: crime.latitude, lng: crime.longitude },
-          map: map,
-          title: `${crime.category} - ${crime.subtype}`,
-          icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 5 + crime.severity,
-            fillColor: color,
-            fillOpacity: 0.7,
-            strokeColor: "white",
-            strokeWeight: 1,
-          },
-        })
-        
-        marker.addListener("click", () => {
-          const infoWindow = new google.maps.InfoWindow({
-            content: `
-              <div style="padding:10px;color:#000;min-width:200px;">
-                <strong style="font-size:14px;">${crime.subtype.replace(/_/g, " ").toUpperCase()}</strong>
-                <br/><span style="color:#666;">${crime.category}</span>
-                <hr style="margin:8px 0;border-color:#eee;"/>
-                <div style="font-size:12px;">
-                  <div>📅 ${crime.timestamp.split(" ")[0]}</div>
-                  <div>⏰ Hour: ${crime.hour}:00</div>
-                  <div>📍 Zone: ${crime.zoneId.replace(/_/g, " ")}</div>
-                  <div>⚠️ Severity: ${crime.severity}/4</div>
-                  <div>🌤️ Weather: ${crime.weather}</div>
-                </div>
-              </div>
-            `,
-          })
-          infoWindow.open(map, marker)
-        })
-        
-        markersRef.current.push(marker)
-      })
-      console.log(`📍 Added ${limitedCrimes.length} crime markers`)
-      
-    } else if (activeLayer === "zones") {
-      // Show zone markers with risk indicators
-      zones.forEach(zone => {
-        const center = getZoneCenter(zone.coords)
-        const riskScore = Math.round((zone.riskBase || 0.5) * 100)
-        const color = zone.riskLevel === "high" ? "#ef4444" : 
-                      zone.riskLevel === "medium" ? "#f59e0b" : "#22c55e"
-        
-        const marker = new google.maps.Marker({
-          position: center,
-          map: map,
-          title: zone.name,
-          icon: {
-            path: google.maps.SymbolPath.CIRCLE,
-            scale: 12,
-            fillColor: color,
-            fillOpacity: zone.id === selectedZone?.id ? 1 : 0.7,
-            strokeColor: "white",
-            strokeWeight: zone.id === selectedZone?.id ? 3 : 2,
-          },
-          label: {
-            text: String(riskScore),
-            color: "white",
-            fontSize: "10px",
-            fontWeight: "bold"
-          }
-        })
-        
-        marker.addListener("click", () => {
-          setSelectedZone(zone)
-        })
-        
-        markersRef.current.push(marker)
-      })
-      console.log(`🏘️ Added ${zones.length} zone markers`)
-    }
-    
-  }, [mapReady, crimes, zones, activeLayer, selectedZone?.id])
+  }
 
   // Filter and sort zones
   const filteredZones = zones
@@ -462,9 +320,9 @@ export default function HotspotAnalysis() {
   }
 
   const getRiskColor = (level: string) => {
-    if (level === "high") return "text-red-400"
-    if (level === "medium") return "text-amber-400"
-    return "text-emerald-400"
+    if (level === "high") return "text-red-600 dark:text-red-400"
+    if (level === "medium") return "text-amber-600 dark:text-amber-400"
+    return "text-emerald-600 dark:text-emerald-400"
   }
 
   const getRiskBgColor = (level: string) => {
@@ -485,18 +343,30 @@ export default function HotspotAnalysis() {
       : "N/A"
   }
 
-  // Time-based risk
-  const timeBasedRisk = [
-    { time: "12 AM - 6 AM", risk: "High", color: "destructive" },
-    { time: "6 AM - 12 PM", risk: "Low", color: "success" },
-    { time: "12 PM - 6 PM", risk: "Medium", color: "warning" },
-    { time: "6 PM - 12 AM", risk: "High", color: "destructive" },
-  ]
+  // Time-of-day risk from the real hourly incident distribution
+  const timeBasedRisk = (() => {
+    const byHour = crimeSummary?.byHour ?? {}
+    const buckets = [
+      { time: "12 AM - 6 AM", hours: [0, 1, 2, 3, 4, 5] },
+      { time: "6 AM - 12 PM", hours: [6, 7, 8, 9, 10, 11] },
+      { time: "12 PM - 6 PM", hours: [12, 13, 14, 15, 16, 17] },
+      { time: "6 PM - 12 AM", hours: [18, 19, 20, 21, 22, 23] },
+    ].map((b) => ({ time: b.time, count: b.hours.reduce((s, h) => s + (byHour[String(h)] || 0), 0) }))
+    const max = Math.max(1, ...buckets.map((b) => b.count))
+    return buckets.map((b) => {
+      const r = b.count / max
+      return {
+        time: b.time,
+        risk: r >= 0.85 ? "High" : r >= 0.6 ? "Medium" : "Low",
+        color: r >= 0.85 ? "destructive" : r >= 0.6 ? "warning" : "success",
+      }
+    })
+  })()
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] bg-background overflow-hidden">
+    <div className="flex flex-col bg-background lg:h-[calc(100dvh-4rem)] lg:flex-row lg:overflow-hidden">
       {/* Left Sidebar */}
-      <div className="w-80 flex-shrink-0 bg-card border-r border-border flex flex-col">
+      <div className="order-2 flex w-full flex-shrink-0 flex-col border-t border-border bg-card lg:order-1 lg:w-80 lg:border-r lg:border-t-0">
         {/* Header */}
         <div className="p-4 border-b border-border">
           <div className="flex items-center justify-between mb-4">
@@ -507,11 +377,8 @@ export default function HotspotAnalysis() {
               <span className="font-semibold text-foreground">Crime Hotspots</span>
             </div>
             <div className="flex gap-1">
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={fetchData}>
+              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={fetchData} aria-label="Refresh data">
                 <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-              </Button>
-              <Button variant="ghost" size="icon" className="h-8 w-8">
-                <Info className="h-4 w-4" />
               </Button>
             </div>
           </div>
@@ -524,7 +391,7 @@ export default function HotspotAnalysis() {
             </div>
             <div className="bg-red-500/10 rounded-lg p-2">
               <p className="text-xs text-muted-foreground">High Risk Zones</p>
-              <p className="text-lg font-bold text-red-400">{stats.highRiskZones}</p>
+              <p className="text-lg font-bold text-red-600 dark:text-red-400">{stats.highRiskZones}</p>
             </div>
           </div>
 
@@ -584,7 +451,7 @@ export default function HotspotAnalysis() {
         </div>
 
         {/* Zone List */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="max-h-[60vh] flex-1 overflow-y-auto lg:max-h-none">
           {isLoading ? (
             <div className="flex items-center justify-center h-full">
               <div className="text-center">
@@ -707,46 +574,41 @@ export default function HotspotAnalysis() {
       </div>
 
       {/* Map Area */}
-      <div className="flex-1 relative bg-muted/30">
-        {/* Google Maps Container */}
-        <div
-          ref={mapRef}
-          className="absolute inset-0 w-full h-full"
-          style={{ minHeight: '400px' }}
+      <div className="relative order-1 h-[55vh] min-h-[320px] flex-1 bg-muted/30 lg:order-2 lg:h-auto">
+        <CityMap
+          className="absolute inset-0 rounded-none border-0"
+          center={[BORIVALI_CENTER.lat, BORIVALI_CENTER.lng]}
+          zoom={14}
+          heat={heatPoints}
+          heatRadius={22}
+          markers={mapMarkers}
+          polygons={mapPolygons}
+          focus={mapFocus}
+          ariaLabel="Crime hotspot map"
         />
 
-        {/* Loading overlay */}
-        {(!mapReady || isLoading) && !error && (
-          <div className="absolute inset-0 flex items-center justify-center bg-muted/50 z-10">
-            <div className="flex flex-col items-center gap-2">
-              <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-              <p className="text-sm text-muted-foreground">
-                {!mapsApiLoaded ? "Loading Google Maps..." : !mapReady ? "Initializing map..." : "Loading data..."}
-              </p>
+        {isLoading && !error && (
+          <div className="absolute inset-x-0 top-3 z-[500] flex justify-center">
+            <div className="flex items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading data…
             </div>
           </div>
         )}
 
-        {/* Error display */}
         {error && (
-          <div className="absolute inset-0 flex items-center justify-center bg-muted/80 z-20">
-            <div className="bg-card p-6 rounded-lg border border-destructive/50 max-w-md text-center">
-              <AlertTriangle className="h-12 w-12 text-destructive mx-auto mb-4" />
-              <h3 className="text-lg font-semibold text-foreground mb-2">Error</h3>
-              <p className="text-sm text-muted-foreground mb-4">{error}</p>
-              <Button onClick={() => window.location.reload()}>Reload Page</Button>
+          <div className="absolute inset-0 z-[600] flex items-center justify-center bg-background/80 p-4">
+            <div className="max-w-md rounded-lg border border-destructive/50 bg-card p-6 text-center">
+              <AlertTriangle className="mx-auto mb-4 h-12 w-12 text-destructive" />
+              <h3 className="mb-2 text-lg font-semibold text-foreground">Couldn&apos;t load hotspot data</h3>
+              <p className="mb-4 text-sm text-muted-foreground">{error}</p>
+              <Button onClick={fetchData}>Try again</Button>
             </div>
           </div>
         )}
-
-        {/* Debug bar */}
-        <div className="absolute top-2 left-1/2 -translate-x-1/2 bg-black/70 text-white text-xs px-3 py-1.5 rounded-lg z-50 font-mono">
-          API: {mapsApiLoaded ? "✅" : "⏳"} | Map: {mapReady ? "✅" : "⏳"} | Zones: {zones.length} | Crimes: {crimes.length}
-        </div>
 
         {/* Selected Zone Detail Panel */}
-        {selectedZone && mapReady && (
-          <div className="absolute top-14 left-6 z-30 w-80">
+        {selectedZone && (
+          <div className="absolute left-3 right-3 top-3 z-[700] sm:left-6 sm:right-auto sm:top-6 sm:w-80">
             <div className="bg-card rounded-xl border border-border shadow-2xl overflow-hidden">
               {/* Header */}
               <div className="p-4 border-b border-border">
@@ -785,11 +647,11 @@ export default function HotspotAnalysis() {
                   <p className="text-xs text-muted-foreground">Avg Severity</p>
                 </div>
                 <div className="text-center">
-                  <TrendingUp className={`h-4 w-4 mx-auto mb-1 ${selectedZone.trend.startsWith("+") ? "text-red-400" : "text-emerald-400"}`} />
-                  <p className={`text-lg font-bold ${selectedZone.trend.startsWith("+") ? "text-red-400" : "text-emerald-400"}`}>
+                  <TrendingUp className={`h-4 w-4 mx-auto mb-1 ${selectedZone.trend.startsWith("+") ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`} />
+                  <p className={`text-lg font-bold ${selectedZone.trend.startsWith("+") ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
                     {selectedZone.trend}
                   </p>
-                  <p className="text-xs text-muted-foreground">Trend</p>
+                  <p className="text-xs text-muted-foreground">vs. city baseline</p>
                 </div>
               </div>
 
@@ -834,11 +696,11 @@ export default function HotspotAnalysis() {
 
               {/* Actions */}
               <div className="px-4 pb-4 flex gap-2">
-                <Button variant="outline" size="sm" className="flex-1 bg-transparent">
-                  View Details
+                <Button variant="outline" size="sm" className="flex-1 bg-transparent" asChild>
+                  <Link href="/admin/patrols">AI forecast</Link>
                 </Button>
-                <Button size="sm" className="flex-1">
-                  <Shield className="h-3 w-3 mr-1" />
+                <Button size="sm" className="flex-1" onClick={() => deployPatrol(selectedZone)} disabled={deploying}>
+                  {deploying ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Shield className="h-3 w-3 mr-1" />}
                   Deploy Patrol
                 </Button>
               </div>
@@ -847,7 +709,7 @@ export default function HotspotAnalysis() {
         )}
 
         {/* Map Legend */}
-        <div className="absolute bottom-6 left-6 bg-card/95 backdrop-blur border border-border rounded-xl p-4 z-20">
+        <div className="absolute bottom-6 left-3 z-[500] hidden rounded-xl border border-border bg-card/95 p-4 backdrop-blur sm:left-6 sm:block">
           <p className="text-xs font-medium text-foreground mb-3">Risk Level</p>
           <div className="flex items-center gap-4 text-xs">
             <div className="flex items-center gap-2">
@@ -883,9 +745,9 @@ export default function HotspotAnalysis() {
                   <span className="text-muted-foreground">{slot.time}</span>
                 </div>
                 <span className={`font-medium px-2 py-0.5 rounded-full text-[10px] ${
-                  slot.color === "destructive" ? "bg-red-500/20 text-red-400" :
-                  slot.color === "warning" ? "bg-amber-500/20 text-amber-400" :
-                  "bg-emerald-500/20 text-emerald-400"
+                  slot.color === "destructive" ? "bg-red-500/20 text-red-600 dark:text-red-400" :
+                  slot.color === "warning" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
+                  "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                 }`}>
                   {slot.risk}
                 </span>

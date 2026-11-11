@@ -1,11 +1,14 @@
 import React from "react"
-import type { Metadata, Viewport } from 'next'
-import { Inter } from 'next/font/google'
-import Script from 'next/script'
-import { Analytics } from '@vercel/analytics/next'
-import './globals.css'
+import type { Metadata, Viewport } from "next"
+import { Inter } from "next/font/google"
+import { Analytics } from "@vercel/analytics/next"
+import { Toaster } from "sonner"
+import { ThemeProvider } from "@/components/theme-provider"
+import PWARegister from "@/components/pwa-register"
+import AssistantWidget from "@/components/assistant-widget"
+import "./globals.css"
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
+const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" })
 
 export const metadata: Metadata = {
   title: {
@@ -14,11 +17,26 @@ export const metadata: Metadata = {
   },
   description: "AI-Powered Crime Prediction & Patrol Management System",
   applicationName: "JanRakshAI",
+  appleWebApp: {
+    capable: true,
+    title: "JanRakshAI",
+    statusBarStyle: "black-translucent",
+  },
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/icons/icon-192.png", sizes: "192x192" }],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
+  formatDetection: { telephone: false },
 }
 
 export const viewport: Viewport = {
-  themeColor: "#0f172a",
-  colorScheme: "dark",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f6f7fb" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b1020" },
+  ],
 }
 
 export default function RootLayout({
@@ -26,20 +44,17 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
-  const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
-
   return (
-    <html lang="en" suppressHydrationWarning className="dark">
+    <html lang="en" suppressHydrationWarning>
       <body className={`${inter.variable} font-sans antialiased`}>
-        {children}
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {children}
+          <AssistantWidget />
+          <Toaster richColors closeButton position="top-right" theme="system" />
+        </ThemeProvider>
+        <PWARegister />
         {/* Vercel Web Analytics – only injected on Vercel deployments */}
         {process.env.VERCEL && <Analytics />}
-        {apiKey && (
-          <Script
-            src={`https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=marker,visualization`}
-            strategy="afterInteractive"
-          />
-        )}
       </body>
     </html>
   )

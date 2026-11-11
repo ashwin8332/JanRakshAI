@@ -1,161 +1,96 @@
 "use client"
 
-import { 
-  History, 
-  MapPin, 
-  Clock,
-  FileText,
-  ChevronRight,
-  CheckCircle
-} from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import React, { useMemo } from "react"
+import { CheckCircle2, Clock, History, MapPin, RefreshCw, Route, XCircle } from "lucide-react"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { EmptyState, ErrorState, ListSkeleton, PageHeader, StatCard } from "@/components/page-states"
+import { patrolsAPI } from "@/lib/api"
+import { formatDate, formatTime, titleCase } from "@/lib/format"
+import { useApi } from "@/lib/use-api"
+import type { Patrol } from "@/app/api/index"
 
-// Mock patrol history
-const patrolHistory = [
-  {
-    id: 1,
-    date: "Today",
-    zone: "Sector 7 - Industrial",
-    startTime: "06:00",
-    endTime: "14:00",
-    checkpoints: 5,
-    completedCheckpoints: 5,
-    incidents: 1,
-    status: "Completed"
-  },
-  {
-    id: 2,
-    date: "Yesterday",
-    zone: "Downtown Market",
-    startTime: "14:00",
-    endTime: "22:00",
-    checkpoints: 6,
-    completedCheckpoints: 6,
-    incidents: 2,
-    status: "Completed"
-  },
-  {
-    id: 3,
-    date: "Jan 24, 2024",
-    zone: "Sector 7 - Industrial",
-    startTime: "06:00",
-    endTime: "14:00",
-    checkpoints: 5,
-    completedCheckpoints: 4,
-    incidents: 0,
-    status: "Completed"
-  },
-  {
-    id: 4,
-    date: "Jan 23, 2024",
-    zone: "Railway Station",
-    startTime: "22:00",
-    endTime: "06:00",
-    checkpoints: 4,
-    completedCheckpoints: 4,
-    incidents: 3,
-    status: "Completed"
-  },
-]
+function duration(p: Patrol) {
+  if (!p.startTime || !p.endTime) return null
+  const mins = Math.max(0, Math.round((new Date(p.endTime).getTime() - new Date(p.startTime).getTime()) / 60000))
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`
+}
+
+const statusStyle: Record<string, string> = {
+  COMPLETED: "text-emerald-600 dark:text-emerald-400 border-emerald-500/40",
+  CANCELLED: "text-muted-foreground border-border",
+  ACTIVE: "text-primary border-primary/40",
+  PAUSED: "text-amber-600 dark:text-amber-400 border-amber-500/40",
+}
 
 export default function PatrolHistory() {
-  return (
-    <div className="p-4 space-y-4">
-      {/* Header */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-              <History className="h-5 w-5 text-primary" />
-            </div>
-            <div>
-              <h1 className="font-semibold text-foreground">Patrol History</h1>
-              <p className="text-sm text-muted-foreground">View your past patrol records</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+  const { data, error, loading, reload } = useApi<Patrol[]>(() => patrolsAPI.getMine(), [])
 
-      {/* Stats Summary */}
-      <div className="grid grid-cols-3 gap-3">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-primary">24</p>
-            <p className="text-xs text-muted-foreground">Patrols This Month</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-success">96%</p>
-            <p className="text-xs text-muted-foreground">Checkpoint Rate</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-foreground">186</p>
-            <p className="text-xs text-muted-foreground">Hours Patrolled</p>
-          </CardContent>
-        </Card>
+  const stats = useMemo(() => {
+    const list = data ?? []
+    const completed = list.filter((p) => p.status === "COMPLETED")
+    return {
+      total: list.length,
+      completed: completed.length,
+      checkpoints: list.reduce((s, p) => s + (p.completedCheckpoints || 0), 0),
+      incidents: list.reduce((s, p) => s + (p.incidentsReported || 0), 0),
+    }
+  }, [data])
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-4 p-4 lg:p-6">
+      <PageHeader
+        title="Patrol history"
+        description="Your assigned and completed patrols"
+        actions={
+          <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
+            <RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <StatCard label="Patrols" value={stats.total} icon={<Route className="h-5 w-5" />} tone="primary" loading={!data} />
+        <StatCard label="Completed" value={stats.completed} icon={<CheckCircle2 className="h-5 w-5" />} tone="success" loading={!data} />
+        <StatCard label="Checkpoints" value={stats.checkpoints} icon={<MapPin className="h-5 w-5" />} loading={!data} />
+        <StatCard label="Incidents" value={stats.incidents} icon={<XCircle className="h-5 w-5" />} tone="warning" loading={!data} />
       </div>
 
-      {/* Patrol Records */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Recent Patrols</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {patrolHistory.map((patrol) => (
-            <button
-              key={patrol.id}
-              className="w-full flex items-center gap-4 p-4 rounded-lg border border-border hover:bg-muted/50 transition-colors text-left"
-            >
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-success/10 shrink-0">
-                <CheckCircle className="h-6 w-6 text-success" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium text-foreground truncate">{patrol.zone}</p>
-                  <span className="text-xs text-muted-foreground shrink-0">{patrol.date}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1">
-                    <Clock className="h-3 w-3" />
-                    {patrol.startTime} - {patrol.endTime}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <MapPin className="h-3 w-3" />
-                    {patrol.completedCheckpoints}/{patrol.checkpoints} checkpoints
-                  </span>
-                  {patrol.incidents > 0 && (
+      {error && !data ? (
+        <ErrorState message={error} onRetry={reload} />
+      ) : !data ? (
+        <ListSkeleton rows={4} />
+      ) : data.length === 0 ? (
+        <EmptyState icon={History} title="No patrols yet" description="Patrols assigned to you will be listed here." />
+      ) : (
+        <ul className="space-y-3">
+          {data.map((p) => (
+            <li key={p.id}>
+              <Card>
+                <CardContent className="space-y-2 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-mono text-sm font-semibold text-foreground">{p.patrolNumber}</p>
+                    <Badge variant="outline" className={statusStyle[p.status] ?? ""}>{titleCase(p.status)}</Badge>
+                  </div>
+                  <p className="flex items-center gap-1.5 text-sm text-foreground">
+                    <MapPin className="h-3.5 w-3.5 text-muted-foreground" /> {p.zone?.name ?? "No zone"}
+                  </p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                     <span className="flex items-center gap-1">
-                      <FileText className="h-3 w-3" />
-                      {patrol.incidents} incident(s)
+                      <Clock className="h-3 w-3" /> {formatDate(p.startTime)} · {formatTime(p.startTime)}
+                      {p.endTime && ` – ${formatTime(p.endTime)}`}
                     </span>
-                  )}
-                </div>
-              </div>
-              <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
-            </button>
+                    {duration(p) && <span>Duration {duration(p)}</span>}
+                    <span>Checkpoints {p.completedCheckpoints}/{p.totalCheckpoints}</span>
+                    {p.incidentsReported > 0 && <span>{p.incidentsReported} incident(s)</span>}
+                  </div>
+                </CardContent>
+              </Card>
+            </li>
           ))}
-        </CardContent>
-      </Card>
-
-      {/* Submit Report */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Submit Patrol Report</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground mb-4">
-            Complete your patrol summary for today&apos;s shift
-          </p>
-          <Button className="w-full gap-2">
-            <FileText className="h-4 w-4" />
-            Submit Today&apos;s Report
-          </Button>
-        </CardContent>
-      </Card>
+        </ul>
+      )}
     </div>
   )
 }

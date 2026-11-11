@@ -16,6 +16,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { publicAPI } from "@/lib/api"
 
+const honeypotValue = (e: React.FormEvent) =>
+  ((e.currentTarget as HTMLFormElement).elements.namedItem("website") as HTMLInputElement | null)?.value || undefined
+
 /* ─── Navbar ───────────────────────────────────────────────────────────────── */
 function Navbar() {
   const [scrolled, setScrolled] = React.useState(false)
@@ -74,7 +77,7 @@ export default function ContactPage() {
     e.preventDefault()
     setStatus("sending")
     try {
-      await publicAPI.submitContact({ ...form, phone: form.phone || undefined })
+      await publicAPI.submitContact({ ...form, phone: form.phone || undefined, website: honeypotValue(e) })
       setStatus("success")
       setForm({ name: "", email: "", subject: "", message: "", phone: "" })
     } catch {
@@ -136,8 +139,10 @@ export default function ContactPage() {
               <div className="bg-gradient-to-br from-orange-500/10 to-indigo-500/10 border border-orange-500/20 rounded-2xl p-6">
                 <h3 className="text-lg font-semibold text-white mb-2">Emergency?</h3>
                 <p className="text-sm text-white/60 mb-4">For urgent safety concerns, please contact your local police station or dial emergency services.</p>
-                <p className="text-2xl font-bold text-orange-400">📞 100</p>
-                <p className="text-xs text-white/50 mt-1">India Emergency Number</p>
+                <a href="tel:112" className="flex items-center gap-2 text-2xl font-bold text-orange-400 hover:text-orange-300">
+                  <Phone className="h-6 w-6" /> 112
+                </a>
+                <p className="text-xs text-white/50 mt-1">All-India emergency number (police, fire, ambulance) · Police: 100 · Women helpline: 1091</p>
               </div>
             </div>
 
@@ -159,7 +164,12 @@ export default function ContactPage() {
                   </div>
                 )}
 
-                <form onSubmit={handleSubmit} className="space-y-5">
+                <form onSubmit={handleSubmit} className="relative space-y-5">
+                {/* Honeypot: hidden from people, bots that fill it are ignored by the server */}
+                <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+                  <label htmlFor="website">Website</label>
+                  <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
+                </div>
                   <div className="grid sm:grid-cols-2 gap-5">
                     <div>
                       <label className="block text-xs text-white/50 font-medium uppercase tracking-wider mb-2">Full Name *</label>

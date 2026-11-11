@@ -26,7 +26,8 @@ import {
   XCircle,
   ChevronRight,
   Play,
-  Eye
+  Eye,
+  CloudRain, CloudLightning, CloudFog, Cloud, ThermometerSun, Sun,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -62,8 +63,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { patrolsAPI, zonesAPI, officersAPI, predictionsAPI } from "@/lib/api"
+import { patrolsAPI, zonesAPI, officersAPI, predictionsAPI, errorMessage } from "@/lib/api"
 import type { Patrol, Zone, PoliceOfficer } from "@/app/api/index"
+import { toast } from "sonner"
 
 // Types for predictions
 interface TimeSlotPrediction {
@@ -169,7 +171,7 @@ export default function PatrolManagement() {
       setZones(Array.isArray(zonesData) ? zonesData : [])
       setOfficers(Array.isArray(officersData) ? officersData : [])
     } catch (err) {
-      console.error("Failed to fetch data:", err)
+      toast.error(errorMessage(err, "Could not load patrols."))
       setError("Failed to load data")
     } finally {
       setLoading(false)
@@ -182,7 +184,7 @@ export default function PatrolManagement() {
       const data = await predictionsAPI.getDayPredictions(selectedDate, 10)
       setPredictions(data)
     } catch (err) {
-      console.error("Failed to fetch predictions:", err)
+      toast.error(errorMessage(err, "Could not load AI predictions."))
     } finally {
       setPredictionsLoading(false)
     }
@@ -208,20 +210,22 @@ export default function PatrolManagement() {
       })
       setIsAddPatrolOpen(false)
       setFormData({ zoneId: "", officerIds: [], scheduledStart: "" })
+      toast.success("Patrol created")
       fetchData()
     } catch (err) {
-      console.error("Failed to create patrol:", err)
+      toast.error(errorMessage(err, "Could not create the patrol."))
     }
   }
 
   const handleGenerateAIPatrols = async (autoAssign: boolean = false) => {
     try {
       setGeneratingPatrols(true)
-      await predictionsAPI.generatePatrols(selectedDate, 10, autoAssign)
+      const res = await predictionsAPI.generatePatrols(selectedDate, 10, autoAssign)
+      toast.success(res?.message ?? "AI patrols generated")
       await fetchData()
       await fetchPredictions()
     } catch (err) {
-      console.error("Failed to generate patrols:", err)
+      toast.error(errorMessage(err, "Could not generate patrols."))
     } finally {
       setGeneratingPatrols(false)
     }
@@ -255,21 +259,23 @@ export default function PatrolManagement() {
 
   const getRiskColor = (risk: string) => {
     switch (risk) {
-      case "Critical": return "bg-red-500/20 text-red-400 border-red-500/30"
-      case "High": return "bg-orange-500/20 text-orange-400 border-orange-500/30"
-      case "Medium": return "bg-yellow-500/20 text-yellow-400 border-yellow-500/30"
-      case "Low": return "bg-green-500/20 text-green-400 border-green-500/30"
+      case "Critical": return "bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30"
+      case "High": return "bg-orange-500/20 text-orange-600 dark:text-orange-400 border-orange-500/30"
+      case "Medium": return "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 border-yellow-500/30"
+      case "Low": return "bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30"
       default: return "bg-muted text-muted-foreground"
     }
   }
 
   const getWeatherIcon = (weather: string) => {
+    const cls = "h-6 w-6"
     switch (weather) {
-      case "rain": return "🌧️"
-      case "storm": return "⛈️"
-      case "fog": return "🌫️"
-      case "cloudy": return "☁️"
-      default: return "☀️"
+      case "rain": return <CloudRain className={`${cls} text-sky-500`} aria-label="Rain" />
+      case "storm": return <CloudLightning className={`${cls} text-violet-500`} aria-label="Storm" />
+      case "fog": return <CloudFog className={`${cls} text-slate-400`} aria-label="Fog" />
+      case "cloudy": return <Cloud className={`${cls} text-slate-400`} aria-label="Cloudy" />
+      case "heatwave": return <ThermometerSun className={`${cls} text-orange-500`} aria-label="Heatwave" />
+      default: return <Sun className={`${cls} text-amber-500`} aria-label="Clear" />
     }
   }
 
@@ -648,7 +654,7 @@ export default function PatrolManagement() {
                   <CardContent className="p-4">
                     <div className="flex items-center gap-3">
                       <div className="p-2 rounded-lg bg-blue-500/20">
-                        <span className="text-2xl">{getWeatherIcon(predictions.weather)}</span>
+                        <span className="flex h-8 w-8 items-center justify-center">{getWeatherIcon(predictions.weather)}</span>
                       </div>
                       <div>
                         <p className="text-xs text-muted-foreground">Weather</p>

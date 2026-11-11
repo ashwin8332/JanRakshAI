@@ -21,6 +21,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { publicAPI } from "@/lib/api"
 
+const honeypotValue = (e: React.FormEvent) =>
+  ((e.currentTarget as HTMLFormElement).elements.namedItem("website") as HTMLInputElement | null)?.value || undefined
+
 /* ─── Navbar ───────────────────────────────────────────────────────────────── */
 function Navbar() {
   const [scrolled, setScrolled] = React.useState(false)
@@ -108,7 +111,7 @@ export default function RequestAccessPage() {
     setLoading(true)
     setError(null)
     try {
-      await publicAPI.submitAccessRequest({ ...form, phone: form.phone || undefined })
+      await publicAPI.submitAccessRequest({ ...form, phone: form.phone || undefined, website: honeypotValue(e) })
       setSubmitted(true)
     } catch {
       setError("Failed to submit. Please try again or email us directly.")
@@ -210,7 +213,12 @@ export default function RequestAccessPage() {
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="bg-slate-800/40 border border-white/8 rounded-2xl p-7 space-y-5">
+              <form onSubmit={handleSubmit} className="relative bg-slate-800/40 border border-white/8 rounded-2xl p-7 space-y-5">
+                {/* Honeypot: hidden from people, bots that fill it are ignored by the server */}
+                <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+                  <label htmlFor="website">Website</label>
+                  <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
+                </div>
                 <h2 className="text-xl font-bold text-white mb-1">Access Request Form</h2>
                 <p className="text-white/40 text-sm pb-2">All fields marked * are required.</p>
 

@@ -19,8 +19,9 @@ import {
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { patrolsAPI, alertsAPI } from "@/lib/api"
+import { patrolsAPI, alertsAPI, errorMessage } from "@/lib/api"
 import type { Patrol, SignalStrength, BodycamStatus } from "@/app/api/index"
+import { toast } from "sonner"
 
 export default function LiveMonitoring() {
   const [patrols, setPatrols] = useState<Patrol[]>([])
@@ -60,9 +61,9 @@ export default function LiveMonitoring() {
         selectedPatrol.id,
         selectedPatrol.zoneId || undefined
       )
-      alert("Alert sent successfully!")
+      toast.success(`Alert sent to ${selectedPatrol.patrolNumber}`)
     } catch (err) {
-      console.error("Failed to send alert:", err)
+      toast.error(errorMessage(err))
     }
   }
 
@@ -345,8 +346,13 @@ export default function LiveMonitoring() {
                 variant="outline" 
                 className="w-full justify-start gap-2 text-destructive hover:text-destructive bg-transparent"
                 onClick={async () => {
-                  await alertsAPI.createEmergency("Emergency alert to all patrols")
-                  alert("Emergency alert sent to all patrols!")
+                  if (!confirm("Send an emergency alert to all patrols?")) return
+                  try {
+                    await alertsAPI.createEmergency("Emergency alert to all patrols")
+                    toast.success("Emergency alert sent to all patrols")
+                  } catch (err) {
+                    toast.error(errorMessage(err))
+                  }
                 }}
               >
                 <AlertTriangle className="h-4 w-4" />

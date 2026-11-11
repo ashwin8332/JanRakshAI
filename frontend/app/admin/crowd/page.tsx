@@ -15,7 +15,8 @@ import {
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { crowdAPI } from "@/lib/api"
+import { crowdAPI, errorMessage } from "@/lib/api"
+import { toast } from "sonner"
 
 /* ─── Types ─────────────────────────────────────────── */
 interface ZoneCrowd {
@@ -42,10 +43,10 @@ interface CrowdStats {
 
 /* ─── helpers ──────────────────────────────────────── */
 const RISK_STYLES: Record<string, string> = {
-  CRITICAL: "bg-red-500/15 text-red-400 border-red-500/30",
-  HIGH: "bg-orange-500/15 text-orange-400 border-orange-500/30",
-  MEDIUM: "bg-yellow-500/15 text-yellow-400 border-yellow-500/30",
-  LOW: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+  CRITICAL: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30",
+  HIGH: "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30",
+  MEDIUM: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
+  LOW: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
 }
 
 const DENSITY_BAR_COLOR = (d: number) =>
@@ -56,21 +57,21 @@ function StatCard({ icon: Icon, label, value, sub, color = "indigo" }: {
 }) {
   const colors: Record<string, string> = {
     indigo: "bg-indigo-500/10 text-indigo-400",
-    orange: "bg-orange-500/10 text-orange-400",
-    red: "bg-red-500/10 text-red-400",
-    emerald: "bg-emerald-500/10 text-emerald-400",
+    orange: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
+    red: "bg-red-500/10 text-red-600 dark:text-red-400",
+    emerald: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
   }
   return (
-    <Card className="bg-slate-900 border-white/10">
+    <Card className="bg-card border-border">
       <CardContent className="p-5">
         <div className="flex items-start justify-between mb-3">
-          <p className="text-sm text-white/50">{label}</p>
+          <p className="text-sm text-muted-foreground">{label}</p>
           <div className={`p-2 rounded-lg ${colors[color]}`}>
             <Icon className="h-4 w-4" />
           </div>
         </div>
-        <p className="text-2xl font-bold text-white">{value}</p>
-        {sub && <p className="text-xs text-white/40 mt-1">{sub}</p>}
+        <p className="text-2xl font-bold text-foreground">{value}</p>
+        {sub && <p className="text-xs text-muted-foreground mt-1">{sub}</p>}
       </CardContent>
     </Card>
   )
@@ -100,7 +101,7 @@ export default function CrowdMonitoringPage() {
       setAlerts(Array.isArray(aData) ? aData : [])
       setLastRefresh(new Date())
     } catch (err) {
-      console.error("Failed to fetch crowd data", err)
+      toast.error(errorMessage(err, "Could not load crowd data."))
     } finally {
       setLoading(false)
     }
@@ -112,8 +113,9 @@ export default function CrowdMonitoringPage() {
     try {
       const data = await crowdAPI.getZoneForecast(zone.zoneId)
       setForecast(data.forecast ?? [])
-    } catch {
+    } catch (err) {
       setForecast([])
+      toast.error(errorMessage(err, "Could not load the forecast."))
     } finally {
       setForecastLoading(false)
     }
@@ -126,21 +128,21 @@ export default function CrowdMonitoringPage() {
   }, [fetchAll])
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white p-6 space-y-6">
+    <div className="space-y-6 p-4 lg:p-6 text-foreground">
 
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Activity className="h-6 w-6 text-orange-400" />
+          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+            <Activity className="h-6 w-6 text-orange-600 dark:text-orange-400" />
             Crowd Density Monitor
           </h1>
-          <p className="text-sm text-white/40 mt-0.5">
+          <p className="text-sm text-muted-foreground mt-0.5">
             AI-driven real-time crowd density predictions across all zones
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-white/30 flex items-center gap-1">
+          <span className="text-xs text-muted-foreground flex items-center gap-1">
             <Clock className="h-3.5 w-3.5" />
             {lastRefresh ? `Refreshed ${lastRefresh.toLocaleTimeString()}` : "Loading…"}
           </span>
@@ -149,7 +151,7 @@ export default function CrowdMonitoringPage() {
             disabled={loading}
             size="sm"
             variant="outline"
-            className="border-white/20 text-white/70 hover:text-white hover:bg-white/10 gap-2"
+            className="border-border text-foreground/80 hover:text-foreground hover:bg-muted gap-2"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -182,25 +184,25 @@ export default function CrowdMonitoringPage() {
 
       {/* Active Alerts */}
       {alerts.length > 0 && (
-        <Card className="bg-red-950/30 border-red-500/20">
+        <Card className="bg-red-500/10 border-red-500/20">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-semibold text-red-400 flex items-center gap-2">
+            <CardTitle className="text-sm font-semibold text-red-600 dark:text-red-400 flex items-center gap-2">
               <Zap className="h-4 w-4" /> Active Crowd Alerts ({alerts.length})
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
             {alerts.slice(0, 5).map((a) => (
-              <div key={a.zoneId} className="flex items-center justify-between py-2 border-b border-white/5 last:border-0">
+              <div key={a.zoneId} className="flex items-center justify-between py-2 border-b border-border last:border-0">
                 <div className="flex items-center gap-3">
                   <span className={`text-xs font-bold px-2 py-0.5 rounded border ${RISK_STYLES[a.riskLevel]}`}>{a.riskLevel}</span>
                   <div>
-                    <p className="text-sm font-medium text-white">{a.zoneName}</p>
-                    <p className="text-xs text-white/40">{a.factors.slice(0, 2).join(" · ")}</p>
+                    <p className="text-sm font-medium text-foreground">{a.zoneName}</p>
+                    <p className="text-xs text-muted-foreground">{a.factors.slice(0, 2).join(" · ")}</p>
                   </div>
                 </div>
                 <div className="text-right">
-                  <p className="text-sm font-bold text-white">{(a.density * 100).toFixed(0)}%</p>
-                  <p className="text-xs text-white/40">~{a.estimatedCount.toLocaleString()} people</p>
+                  <p className="text-sm font-bold text-foreground">{(a.density * 100).toFixed(0)}%</p>
+                  <p className="text-xs text-muted-foreground">~{a.estimatedCount.toLocaleString()} people</p>
                 </div>
               </div>
             ))}
@@ -212,41 +214,41 @@ export default function CrowdMonitoringPage() {
       <div className="grid lg:grid-cols-3 gap-6">
         {/* Zone list */}
         <div className="lg:col-span-2">
-          <Card className="bg-slate-900 border-white/10">
+          <Card className="bg-card border-border">
             <CardHeader>
-              <CardTitle className="text-base text-white flex items-center gap-2">
+              <CardTitle className="text-base text-foreground flex items-center gap-2">
                 <BarChart3 className="h-5 w-5 text-indigo-400" />
                 All Zones — Current Density
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
               {loading ? (
-                <div className="flex items-center justify-center h-32 text-white/40 text-sm">Loading zones…</div>
+                <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">Loading zones…</div>
               ) : zones.map((z) => (
                 <button
                   key={z.zoneId}
                   onClick={() => loadForecast(z)}
-                  className={`w-full text-left rounded-xl p-3 transition-all duration-200 hover:bg-slate-800 ${selectedZone?.zoneId === z.zoneId ? "bg-slate-800 ring-1 ring-indigo-500/40" : "bg-slate-800/40"}`}
+                  className={`w-full text-left rounded-xl p-3 transition-all duration-200 hover:bg-muted ${selectedZone?.zoneId === z.zoneId ? "bg-muted ring-1 ring-indigo-500/40" : "bg-muted/60"}`}
                 >
                   <div className="flex items-center justify-between mb-1.5">
                     <div className="flex items-center gap-2">
                       <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${RISK_STYLES[z.riskLevel]}`}>{z.riskLevel}</span>
-                      <span className="text-sm font-medium text-white truncate max-w-[180px]">{z.zoneName}</span>
-                      <span className="text-xs text-white/30">{z.zoneType}</span>
+                      <span className="text-sm font-medium text-foreground truncate max-w-[180px]">{z.zoneName}</span>
+                      <span className="text-xs text-muted-foreground">{z.zoneType}</span>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="text-xs text-white/40">{(z.density * 100).toFixed(0)}%</span>
+                      <span className="text-xs text-muted-foreground">{(z.density * 100).toFixed(0)}%</span>
                       <Eye className="h-3.5 w-3.5 text-indigo-400 opacity-0 group-hover:opacity-100" />
                     </div>
                   </div>
-                  <div className="w-full bg-slate-700/50 rounded-full h-1.5">
+                  <div className="w-full bg-muted rounded-full h-1.5">
                     <div
                       className={`h-1.5 rounded-full transition-all duration-500 ${DENSITY_BAR_COLOR(z.density)}`}
                       style={{ width: `${z.density * 100}%` }}
                     />
                   </div>
                   {z.factors.length > 0 && (
-                    <p className="text-[10px] text-white/30 mt-1">{z.factors.slice(0, 2).join(" · ")}</p>
+                    <p className="text-[10px] text-muted-foreground mt-1">{z.factors.slice(0, 2).join(" · ")}</p>
                   )}
                 </button>
               ))}
@@ -256,37 +258,37 @@ export default function CrowdMonitoringPage() {
 
         {/* Forecast panel */}
         <div className="lg:col-span-1">
-          <Card className="bg-slate-900 border-white/10 h-full">
+          <Card className="bg-card border-border h-full">
             <CardHeader>
-              <CardTitle className="text-base text-white flex items-center gap-2">
-                <TrendingUp className="h-5 w-5 text-orange-400" />
+              <CardTitle className="text-base text-foreground flex items-center gap-2">
+                <TrendingUp className="h-5 w-5 text-orange-600 dark:text-orange-400" />
                 24h Forecast
               </CardTitle>
               {selectedZone && (
-                <p className="text-xs text-white/40 mt-0.5 truncate">{selectedZone.zoneName}</p>
+                <p className="text-xs text-muted-foreground mt-0.5 truncate">{selectedZone.zoneName}</p>
               )}
             </CardHeader>
             <CardContent>
               {!selectedZone ? (
-                <div className="flex flex-col items-center justify-center h-48 text-white/30 text-sm gap-2">
+                <div className="flex flex-col items-center justify-center h-48 text-muted-foreground text-sm gap-2">
                   <BarChart3 className="h-8 w-8 opacity-50" />
                   <p>Select a zone to view forecast</p>
                 </div>
               ) : forecastLoading ? (
-                <div className="flex items-center justify-center h-48 text-white/40 text-sm">Loading forecast…</div>
+                <div className="flex items-center justify-center h-48 text-muted-foreground text-sm">Loading forecast…</div>
               ) : (
                 <div className="space-y-1 max-h-[420px] overflow-y-auto">
                   {forecast.map((f: any) => (
                     <div key={f.hour} className="flex items-center gap-2 py-1">
-                      <span className="text-xs text-white/40 w-12 shrink-0 font-mono">{f.time}</span>
-                      <div className="flex-1 bg-slate-700/40 rounded-full h-2">
+                      <span className="text-xs text-muted-foreground w-12 shrink-0 font-mono">{f.time}</span>
+                      <div className="flex-1 bg-muted rounded-full h-2">
                         <div
                           className={`h-2 rounded-full ${DENSITY_BAR_COLOR(f.density)}`}
                           style={{ width: `${f.density * 100}%` }}
                         />
                       </div>
-                      <span className="text-xs text-white/60 w-9 text-right font-mono">{(f.density * 100).toFixed(0)}%</span>
-                      <span className={`text-[10px] font-semibold w-14 text-right ${f.riskLevel === "CRITICAL" ? "text-red-400" : f.riskLevel === "HIGH" ? "text-orange-400" : f.riskLevel === "MEDIUM" ? "text-yellow-400" : "text-emerald-400"}`}>{f.riskLevel}</span>
+                      <span className="text-xs text-muted-foreground w-9 text-right font-mono">{(f.density * 100).toFixed(0)}%</span>
+                      <span className={`text-[10px] font-semibold w-14 text-right ${f.riskLevel === "CRITICAL" ? "text-red-600 dark:text-red-400" : f.riskLevel === "HIGH" ? "text-orange-600 dark:text-orange-400" : f.riskLevel === "MEDIUM" ? "text-yellow-600 dark:text-yellow-400" : "text-emerald-600 dark:text-emerald-400"}`}>{f.riskLevel}</span>
                     </div>
                   ))}
                 </div>
