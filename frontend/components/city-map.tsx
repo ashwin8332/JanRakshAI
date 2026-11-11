@@ -3,18 +3,23 @@
 /**
  * CityMap – free, key-less interactive map
  * ----------------------------------------
- * Leaflet + OpenStreetMap data with CARTO's dark basemap (no API key, no
- * billing). Supports a heatmap layer, circle markers, polylines (routes) and
+ * Leaflet with an OpenFreeMap vector basemap (OpenStreetMap data; no API key,
+ * no registration, no usage limits), rendered through MapLibre GL. If WebGL or
+ * the vector style is unavailable it falls back to standard OpenStreetMap
+ * raster tiles. Dark mode inverts the light basemap, so both providers match
+ * the app theme. Supports a heatmap layer, circle markers, polylines (routes) and
  * polygons (zones). Popups are built with DOM text nodes, never innerHTML, so
  * database content cannot inject markup.
  *
- * Tiles can be swapped with NEXT_PUBLIC_MAP_TILE_URL / NEXT_PUBLIC_MAP_ATTRIBUTION.
+ * Overrides: NEXT_PUBLIC_MAP_STYLE_URL (vector style) or NEXT_PUBLIC_MAP_TILE_URL
+ * (raster tiles) with NEXT_PUBLIC_MAP_ATTRIBUTION.
  */
 
 import { useEffect, useRef, useState } from "react"
 import { useTheme } from "next-themes"
 import type * as Leaflet from "leaflet"
 import "leaflet/dist/leaflet.css"
+import "maplibre-gl/dist/maplibre-gl.css"
 import { cn } from "@/lib/utils"
 
 export type LatLng = [number, number]
@@ -73,14 +78,26 @@ interface CityMapProps {
 }
 
 const DEFAULT_CENTER: LatLng = [19.225, 72.85] // North-west Mumbai (Borivali / Kandivali)
-// CARTO basemaps: free, no API key. Dark ("dark_all") and light ("light_all") follow the app theme.
-const TILE_URL_OVERRIDE = process.env.NEXT_PUBLIC_MAP_TILE_URL
-const tileUrl = (theme: string | undefined) =>
-  TILE_URL_OVERRIDE ||
-  `https://{s}.basemaps.cartocdn.com/${theme === "light" ? "light_all" : "dark_all"}/{z}/{x}/{y}{r}.png`
-const ATTRIBUTION =
+// OpenFreeMap: free vector tiles from OpenStreetMap data – no key, no limits.
+const STYLE_URL = process.env.NEXT_PUBLIC_MAP_STYLE_URL || "https://tiles.openfreemap.org/styles/positron"
+const VECTOR_ATTRIBUTION =
+  '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
+  '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> ' +
+  'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+// Fallback: standard OpenStreetMap raster tiles (or a custom raster source)
+const RASTER_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+const RASTER_ATTRIBUTION =
   process.env.NEXT_PUBLIC_MAP_ATTRIBUTION ||
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+
+function webglAvailable() {
+  try {
+    const canvas = document.createElement("canvas")
+    return !!(canvas.getContext("webgl2") || canvas.getContext("webgl"))
+  } catch {
+    return false
+  }
+}
 
 function buildPopup(p: MapPopup): HTMLElement {
   const root = document.createElement("div")
@@ -138,7 +155,7 @@ export default function CityMap({
   const LRef = useRef<typeof Leaflet | null>(null)
   const dataLayerRef = useRef<Leaflet.LayerGroup | null>(null)
   const heatLayerRef = useRef<Leaflet.Layer | null>(null)
-  const tileLayerRef = useRef<Leaflet.TileLayer | null>(null)
+  const baseLayerRef = useRef<Leaflet.Layer | null>(null)
   const { resolvedTheme } = useTheme()
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -161,20 +178,66 @@ export default function CityMap({
           attributionControl: true,
           preferCanvas: true,
         })
-        tileLayerRef.current = L.tileLayer(tileUrl(document.documentElement.classList.contains("dark") ? "dark" : "light"), {
-          attribution: ATTRIBUTION, maxZoom: 19, subdomains: "abcd",
-        }).addTo(map)
-        // Detect networks that block the basemap so users get an explanation, not a grey box
-        let loaded = 0
-        let errors = 0
-        tileLayerRef.current.on("tileload", () => {
-          loaded++
-          setTilesBlocked(false)
-        })
-        tileLayerRef.current.on("tileerror", () => {
-          errors++
-          if (errors >= 4 && loaded === 0) setTilesBlocked(true)
-        })
+        // Raster fallback with blocked-network detection
+        const useRaster = () => {
+          const raster = L.tileLayer(RASTER_URL, { attribution: RASTER_ATTRIBUTION, maxZoom: 19 })
+          let loaded = 0
+          let errors = 0
+          raster.on("tileload", () => {
+            loaded++
+            setTilesBlocked(false)
+          })
+          raster.on("tileerror", () => {
+            errors++
+            if (errors >= 4 && loaded === 0) setTilesBlocked(true)
+          })
+          raster.addTo(map)
+          baseLayerRef.current = raster
+        }
+
+        // Preferred: OpenFreeMap vector basemap via MapLibre GL (needs WebGL)
+        let vectorOk = false
+        if (!process.env.NEXT_PUBLIC_MAP_TILE_URL && webglAvailable()) {
+          try {
+            const maplibre = await import("maplibre-gl")
+            // Worker script copied to public/ at build time (scripts/copy-maplibre-worker.mjs)
+            maplibre.setWorkerUrl(`${window.location.origin}/vendor/maplibre-gl-worker.mjs`)
+            await import("@maplibre/maplibre-gl-leaflet")
+            const factory = (L as unknown as {
+              maplibreGL?: (opts: object) => Leaflet.Layer & {
+                getMaplibreMap: () => { on: (e: string, cb: (ev: unknown) => void) => void }
+                getContainer: () => HTMLElement | undefined
+              }
+            }).maplibreGL
+            if (factory && !cancelled) {
+              const vector = factory({ style: STYLE_URL, attributionControl: { customAttribution: VECTOR_ATTRIBUTION } })
+              vector.addTo(map)
+              baseLayerRef.current = vector
+              vectorOk = true
+              // If the style itself cannot be loaded (blocked or offline), switch to raster tiles
+              let styleLoaded = false
+              const gl = vector.getMaplibreMap()
+              gl.on("load", () => {
+                styleLoaded = true
+                setTilesBlocked(false)
+              })
+              gl.on("error", (ev) => {
+                console.warn("Vector basemap error", (ev as { error?: Error })?.error?.message ?? ev)
+                if (!styleLoaded && baseLayerRef.current === vector) {
+                  // Hide (not remove) the failed vector layer: removing it mid-load trips the plugin
+                  const container = vector.getContainer()
+                  if (container) container.style.display = "none"
+                  map.attributionControl?.removeAttribution(VECTOR_ATTRIBUTION)
+                  baseLayerRef.current = null
+                  useRaster()
+                }
+              })
+            }
+          } catch (err) {
+            console.warn("Vector basemap unavailable, using OpenStreetMap tiles", err)
+          }
+        }
+        if (!vectorOk) useRaster()
         dataLayerRef.current = L.layerGroup().addTo(map)
         mapRef.current = map
         setReady(true)
@@ -189,15 +252,10 @@ export default function CityMap({
       mapRef.current = null
       dataLayerRef.current = null
       heatLayerRef.current = null
+      baseLayerRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  // Switch basemap with the app theme
-  useEffect(() => {
-    if (!ready || !tileLayerRef.current || !resolvedTheme) return
-    tileLayerRef.current.setUrl(tileUrl(resolvedTheme))
-  }, [ready, resolvedTheme])
 
   // Keep the map sized correctly when its container changes size (tabs, sidebars)
   useEffect(() => {
@@ -282,7 +340,13 @@ export default function CityMap({
   }, [ready, focus])
 
   return (
-    <div className={cn("relative isolate overflow-hidden rounded-xl border border-border bg-muted", className)}>
+    <div
+      className={cn(
+        "relative isolate overflow-hidden rounded-xl border border-border bg-muted",
+        resolvedTheme === "dark" && "jr-map-dark",
+        className,
+      )}
+    >
       <div ref={containerRef} className="absolute inset-0" role="region" aria-label={ariaLabel} />
       {!ready && !failed && (
         <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">

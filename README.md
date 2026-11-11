@@ -50,7 +50,7 @@ demo mode.
 - Multilingual assistant in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu and Assamese, with voice input and read-aloud.
 - Light and dark themes that follow the device setting.
 - Works on phones, tablets and desktops. Installable as an app.
-- Free maps (OpenStreetMap data with CARTO basemaps). No API key needed.
+- Free maps: [OpenFreeMap](https://openfreemap.org/) vector tiles built from [OpenStreetMap](https://www.openstreetmap.org/) data, with no API key, registration or usage limits. Standard OpenStreetMap tiles are used automatically if a device cannot show vector maps.
 
 ## Demo logins
 
@@ -90,7 +90,7 @@ PostgreSQL (recommended)  or  temporary SQLite (zero-config demo)
 | Backend | FastAPI, SQLAlchemy 2, Pydantic 2 |
 | Machine learning | XGBoost severity classifier, run with numpy at request time |
 | Database | PostgreSQL (production) or SQLite (local / demo) |
-| Maps | Leaflet with OpenStreetMap data and CARTO basemaps (free, no key) |
+| Maps | Leaflet + MapLibre GL with OpenFreeMap vector tiles, falling back to OpenStreetMap tiles (free, no key) |
 
 ## Deploy to Vercel
 
@@ -168,7 +168,8 @@ Every variable is optional.
 |----------|---------|---------|
 | `BACKEND_URL` | `http://localhost:8000` locally | Backend address. `/api/*` is proxied to it. |
 | `NEXT_PUBLIC_API_URL` | (empty) | Call the backend directly from the browser instead of proxying |
-| `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION` | CARTO | Custom map tiles |
+| `NEXT_PUBLIC_MAP_STYLE_URL` | OpenFreeMap Positron | Vector map style |
+| `NEXT_PUBLIC_MAP_TILE_URL`, `NEXT_PUBLIC_MAP_ATTRIBUTION` | OpenStreetMap | Force raster tiles from another source |
 
 ## Local development
 
@@ -337,8 +338,8 @@ frontend/
 
 - The body-cam and events pages are illustrative screens. They don't stream real camera feeds.
 - Without `DATABASE_URL`, data on Vercel is temporary. See [Keep data permanently](#3-keep-data-permanently-recommended).
-- Map tiles load from CARTO's public servers. Networks that block them still show
-  all data layers, with a notice instead of the street map.
+- Maps load from OpenFreeMap, falling back to OpenStreetMap. If a network blocks both,
+  all data layers are still shown, with a notice instead of the street map.
 
 ## License
 

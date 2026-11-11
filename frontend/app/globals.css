@@ -176,3 +176,11 @@
 }
 .jr-popup-row { display: flex; justify-content: space-between; gap: 12px; color: #94a3b8; }
 .jr-popup-row strong { color: #e2e8f0; font-weight: 600; }
+
+/* Dark mode: invert the light basemap (tiles only; data layers keep their colours) */
+.jr-map-dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+}
+.jr-map-dark .leaflet-container {
+  background: #0b0f19;
+}
