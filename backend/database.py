@@ -67,12 +67,51 @@ def get_db():
         db.close()
 
 
+# Columns added after the first release. ``create_all`` does not alter existing
+# tables, so they are added here (idempotent, works on SQLite and PostgreSQL).
+_ADDED_COLUMNS = {
+    "police_officers": {"password_hash": "VARCHAR", "last_login_at": "TIMESTAMP"},
+}
+
+
+def _migrate() -> None:
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    for table, columns in _ADDED_COLUMNS.items():
+        if not inspector.has_table(table):
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        for name, ddl in columns.items():
+            if name not in existing:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                logger.info("Added column %s.%s", table, name)
+
+
+def check_db() -> bool:
+    """Lightweight connectivity check used by the health endpoint."""
+    from sqlalchemy import text
+
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        logger.exception("Database health check failed")
+        return False
+
+
 def init_db() -> None:
-    """Create tables and seed reference data (idempotent)."""
+    """Create tables, apply additive migrations and seed data (idempotent)."""
     import models  # noqa: F401 – ensure all models are registered with Base
     from seed import seed_all
 
     Base.metadata.create_all(bind=engine)
+    try:
+        _migrate()
+    except Exception:
+        logger.exception("Schema migration failed")
     db = SessionLocal()
     try:
         seed_all(db)

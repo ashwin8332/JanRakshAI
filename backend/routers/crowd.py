@@ -14,7 +14,8 @@ import random
 import zlib
 
 from database import get_db
-from utils import local_now
+from security import get_current_user
+from utils import centroid, local_now, parse_date, safe_points
 from models import Zone, CrowdReading, CrowdPrediction
 from sqlalchemy import or_ as sql_or
 
@@ -25,10 +26,14 @@ def _get_zone(db: Session, zone_id: str):
         sql_or(Zone.id == zone_id, Zone.zone_id == zone_id)
     ).first()
 
-router = APIRouter(prefix="/api/crowd", tags=["crowd-density"])
+router = APIRouter(prefix="/api/crowd", tags=["crowd-density"], dependencies=[Depends(get_current_user)])
 
 
 # ─── Crowd Density Prediction Engine ───────────────────
+
+# Maximum crowd level in the dataset scale (see dataset/zones.json "crowd_base")
+CROWD_BASE_SCALE = 1.6
+
 
 class CrowdDensityEngine:
     """
@@ -72,8 +77,11 @@ class CrowdDensityEngine:
         modifiers = self.ZONE_TYPE_MODIFIERS.get(zone_type, self.ZONE_TYPE_MODIFIERS["MIXED"])
 
         # Base density from zone attributes
-        base = zone.get("crowdBase", 0.5)
-        pop_factor = min(zone.get("popDensity", 10000) / 50000, 1.0)
+        # Zone data stores crowd level on the dataset's ~0.8–1.35 scale; map it to 0–1
+        raw_base = float(zone.get("crowdBase", 0.5) or 0.0)
+        base = raw_base / CROWD_BASE_SCALE if raw_base > 1 else raw_base
+        base = max(0.0, min(base, 1.0))
+        pop_factor = min(zone.get("popDensity", 10000) / 65000, 1.0)
 
         # Temporal factor
         hourly = self.HOURLY_PATTERN.get(hour, 0.5)
@@ -170,9 +178,7 @@ def get_current_crowd_all_zones(db: Session = Depends(get_db)):
     for z in zones:
         zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
-        coords = z.coords or []
-        center_lat = sum(c[0] for c in coords) / len(coords) if coords else 19.08
-        center_lng = sum(c[1] for c in coords) / len(coords) if coords else 72.88
+        center_lat, center_lng = centroid(z.coords, (19.08, 72.88))
         results.append({
             "zoneId": z.id,
             "zoneName": z.name,
@@ -194,7 +200,7 @@ def get_zone_forecast(zone_id: str, date_str: Optional[str] = None, db: Session 
     zone = _get_zone(db, zone_id)
     if not zone:
         raise HTTPException(status_code=404, detail="Zone not found")
-    target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else local_now().date()
+    target_date = parse_date(date_str, "date_str")
     zd = {"id": zone.id, "type": zone.type, "crowdBase": zone.crowd_base, "popDensity": zone.pop_density}
     forecast = crowd_engine.get_24h_forecast(zd, target_date)
     return {
@@ -222,8 +228,8 @@ def get_zone_crowd_history(zone_id: str, days: int = Query(7, ge=1, le=90), db: 
 def submit_crowd_reading(
     zone_id: str,
     density_level: float = Query(..., ge=0, le=1),
-    estimated_count: Optional[int] = None,
-    source: str = Query("manual"),
+    estimated_count: Optional[int] = Query(None, ge=0, le=10_000_000),
+    source: str = Query("manual", pattern=r"^(sensor|cctv|manual|prediction)$"),
     db: Session = Depends(get_db),
 ):
     """Submit a crowd density reading (from sensors, CCTV, manual report)"""
@@ -251,8 +257,7 @@ def get_crowd_heatmap(db: Session = Depends(get_db)):
     for z in zones:
         zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
-        coords = z.coords or []
-        for c in coords:
+        for c in safe_points(z.coords):
             points.append({
                 "lat": c[0],
                 "lng": c[1],
@@ -295,9 +300,7 @@ def get_crowd_alerts(db: Session = Depends(get_db)):
         zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
         if pred["riskLevel"] in ["CRITICAL", "HIGH"]:
-            coords = z.coords or []
-            clat = sum(c[0] for c in coords) / len(coords) if coords else 19.08
-            clng = sum(c[1] for c in coords) / len(coords) if coords else 72.88
+            clat, clng = centroid(z.coords, (19.08, 72.88))
             alerts.append({
                 "zoneId": z.id,
                 "zoneName": z.name,

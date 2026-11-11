@@ -19,22 +19,42 @@ logging.basicConfig(
 logger = logging.getLogger("janrakshai")
 
 from fastapi import FastAPI, Request  # noqa: E402
+from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
-from database import IS_SQLITE, init_db  # noqa: E402
+from database import IS_SQLITE, check_db, init_db  # noqa: E402
 
 # Create tables + seed reference data. Done at import time so it also runs on
 # serverless platforms that do not send ASGI lifespan events.
 init_db()
 
-API_VERSION = "1.1.0"
+API_VERSION = "1.2.0"
+_docs_enabled = os.getenv("ENABLE_API_DOCS", "true").lower() in ("1", "true", "yes")
 
 app = FastAPI(
     title="JanRakshAI API",
     version=API_VERSION,
-    description="AI-powered crime prediction & patrol management API",
+    description="AI-powered crime prediction & patrol management API. "
+                "Sign in via `POST /api/auth/login` and send `Authorization: Bearer <token>`.",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if request.url.path.startswith("/api/") and request.url.path not in ("/api/health",):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 # ─── CORS ───────────────────────────────────────────────
@@ -57,6 +77,20 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """422 with a readable top-level message plus field details."""
+    errors = exc.errors()
+    first = errors[0] if errors else {}
+    field = ".".join(str(p) for p in first.get("loc", []) if p not in ("body", "query", "path"))
+    msg = first.get("msg", "Invalid request").removeprefix("Value error, ")
+    detail = f"{field}: {msg}" if field else msg
+    return JSONResponse(status_code=422, content={
+        "detail": detail,
+        "errors": [{"loc": e.get("loc"), "msg": e.get("msg")} for e in errors],
+    })
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.exception("Unhandled error on %s %s", request.method, request.url.path)
@@ -65,25 +99,29 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # ─── Routers ────────────────────────────────────────────
 from routers import (  # noqa: E402
-    alerts, complaints, crowd, firs, hotspots, officers, patrols, predictions, public, zones,
+    alerts, assistant, auth, complaints, crowd, firs, hotspots, officers, patrols, predictions, public, zones,
 )
 
-for r in (officers, zones, patrols, complaints, firs, alerts, hotspots, predictions, crowd, public):
+for r in (auth, assistant, officers, zones, patrols, complaints, firs, alerts, hotspots, predictions, crowd, public):
     app.include_router(r.router)
 
 
 @app.get("/health")
 @app.get("/api/health")
 def health_check():
-    return {
-        "status": "healthy",
+    db_ok = check_db()
+    body = {
+        "status": "healthy" if db_ok else "degraded",
         "service": "janrakshai-api",
         "version": API_VERSION,
         "database": "sqlite" if IS_SQLITE else "postgresql",
+        "databaseReachable": db_ok,
+        "persistentStorage": not IS_SQLITE or not os.getenv("VERCEL"),
     }
+    return JSONResponse(status_code=200 if db_ok else 503, content=body)
 
 
 @app.get("/")
 @app.get("/api")
 def root():
-    return {"message": "JanRakshAI API", "version": API_VERSION, "docs": "/docs"}
+    return {"message": "JanRakshAI API", "version": API_VERSION, "docs": "/docs" if _docs_enabled else None}

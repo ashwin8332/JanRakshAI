@@ -18,7 +18,20 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app import app  # noqa: E402
 
-client = TestClient(app)
+anon = TestClient(app)
+_demo = anon.get("/api/auth/demo").json()
+
+
+def _login(email: str) -> TestClient:
+    c = TestClient(app)
+    r = c.post("/api/auth/login", json={"email": email, "password": _demo["password"]})
+    assert r.status_code == 200, r.text
+    c.headers.update({"Authorization": f"Bearer {r.json()['token']}"})
+    return c
+
+
+client = _login(_demo["accounts"]["admin"])        # admin session
+officer = _login(_demo["accounts"]["officer"])     # patrol officer session
 
 
 def test_health():
@@ -149,6 +162,8 @@ def test_alert_flow():
 def test_officer_flow():
     r = client.post("/api/officers/invite", json={"email": "New.Officer@Example.com", "name": "New Officer"})
     assert r.status_code == 200, r.text
+    assert r.json()["email"] == "new.officer@example.com"
+    assert r.json()["status"] == "INVITED"  # no password yet
     oid = r.json()["id"]
     assert client.post("/api/officers/invite", json={"email": "new.officer@example.com"}).status_code == 400
     assert client.patch(f"/api/officers/{oid}", json={"rank": "Inspector"}).json()["rank"] == "Inspector"
@@ -164,10 +179,211 @@ def test_crowd_forecast_and_reading():
 
 
 def test_public_forms():
-    assert client.post("/api/public/contact", json={
+    assert anon.post("/api/public/contact", json={
         "name": "A", "email": "a@example.com", "subject": "Hi", "message": "Hello",
     }).json()["success"] is True
-    assert client.post("/api/public/request", json={
+    assert anon.post("/api/public/request", json={
         "name": "A", "email": "a@example.com", "organization": "Org", "role": "Analyst", "reason": "Research",
     }).json()["success"] is True
-    assert client.post("/api/public/contact", json={"name": "A"}).status_code == 422
+    assert anon.post("/api/public/contact", json={"name": "A"}).status_code == 422
+    # submissions contain personal data: only admins may list them
+    assert anon.get("/api/public/contact").status_code == 401
+    assert officer.get("/api/public/contact").status_code == 403
+    assert client.get("/api/public/contact").json()["total"] >= 1
+
+
+# ─── Auth & permissions ────────────────────────────────
+
+def test_requires_authentication():
+    for path in ["/api/zones", "/api/officers", "/api/complaints", "/api/predictions/stats", "/api/hotspots/crimes"]:
+        assert anon.get(path).status_code == 401, path
+
+
+def test_bad_tokens_rejected():
+    bad = TestClient(app)
+    bad.headers.update({"Authorization": "Bearer abc.def"})
+    assert bad.get("/api/zones").status_code == 401
+
+
+def test_login_failures():
+    assert anon.post("/api/auth/login", json={"email": "nobody@example.com", "password": "x"}).status_code == 401
+    assert anon.post("/api/auth/login", json={"email": _demo["accounts"]["admin"], "password": "wrong"}).status_code == 401
+
+
+def test_me_and_roles():
+    assert client.get("/api/auth/me").json()["role"] == "ADMIN"
+    assert officer.get("/api/auth/me").json()["role"] == "OFFICER"
+
+
+def test_officer_cannot_do_admin_things():
+    assert officer.post("/api/officers/invite", json={"email": "x@example.com"}).status_code == 403
+    assert officer.post("/api/predictions/generate-patrols?date_str=2026-01-01").status_code == 403
+    assert officer.post("/api/zones/seed").status_code == 403
+    # but can do field work
+    assert officer.post("/api/alerts/emergency?message=Backup+needed").status_code == 200
+
+
+def test_invited_officer_gets_password_and_signs_in():
+    r = client.post("/api/officers/invite", json={"email": "field@example.com", "password": "Str0ngPass!"})
+    assert r.json()["status"] == "ACTIVE"
+    login = anon.post("/api/auth/login", json={"email": "field@example.com", "password": "Str0ngPass!"})
+    assert login.status_code == 200
+    token = login.json()["token"]
+    # suspending the account revokes the session immediately
+    client.patch(f"/api/officers/{r.json()['id']}", json={"status": "SUSPENDED"})
+    c = TestClient(app)
+    c.headers.update({"Authorization": f"Bearer {token}"})
+    assert c.get("/api/zones").status_code == 401
+
+
+def test_admin_cannot_lock_themselves_out():
+    me = client.get("/api/auth/me").json()
+    assert client.patch(f"/api/officers/{me['id']}", json={"role": "OFFICER"}).status_code == 400
+    assert client.delete(f"/api/officers/{me['id']}").status_code == 400
+
+
+# ─── Validation edge cases ─────────────────────────────
+
+@pytest.mark.parametrize("method,path,body", [
+    ("POST", "/api/complaints", {"type": "", "description": "d", "location": "l"}),
+    ("POST", "/api/complaints", {"type": "x" * 1000, "description": "d", "location": "l"}),
+    ("POST", "/api/complaints", {"type": "t", "description": "d", "location": "l", "priority": "ULTRA"}),
+    ("POST", "/api/complaints", {"type": "t", "description": "d", "location": "l", "latitude": 999}),
+    ("POST", "/api/firs", {"incidentType": "T", "incidentDate": "3026-01-01", "location": "L", "complainantName": "C"}),
+    ("POST", "/api/firs", {"incidentType": "T", "incidentDate": "2026-01-01", "incidentTime": "25:99",
+                           "location": "L", "complainantName": "C"}),
+    ("POST", "/api/officers/invite", {"email": "a@b"}),
+    ("POST", "/api/officers/invite", {"email": "ok@example.com", "role": "SUPERUSER"}),
+    ("POST", "/api/officers/invite", {"email": "ok@example.com", "password": "short"}),
+    ("POST", "/api/zones", {"zoneId": "z", "name": "n", "coords": [[1]], "type": "MIXED", "popDensity": 1,
+                            "crowdBase": 1, "lighting": 0.5, "cctvDensity": 0.5, "policeScore": 0.5,
+                            "patrolFreq": 1, "riskBase": 0.5}),
+    ("POST", "/api/zones", {"zoneId": "z", "name": "n", "coords": [[19, 72]], "type": "MARS", "popDensity": 1,
+                            "crowdBase": 1, "lighting": 5, "cctvDensity": 0.5, "policeScore": 0.5,
+                            "patrolFreq": 1, "riskBase": 0.5}),
+    ("POST", "/api/alerts", {"type": "nonsense", "message": "m"}),
+    ("POST", "/api/alerts", {"type": "SYSTEM", "message": "   "}),
+    ("POST", "/api/alerts/emergency?message=", None),
+    ("PATCH", "/api/zones/Gorai_Depot/risk-score?risk_score=-5", None),
+    ("GET", "/api/alerts?limit=-5", None),
+    ("GET", "/api/alerts?limit=100000000", None),
+    ("GET", "/api/predictions/day/9999-12-31", None),
+    ("GET", "/api/predictions/day/0001-01-01", None),
+    ("GET", "/api/crowd/zone/Gorai_Depot/forecast?date_str=garbage", None),
+    ("POST", "/api/crowd/zone/Gorai_Depot/reading?density_level=0.5&source=hacker", None),
+    ("POST", "/api/patrols", {"scheduledStart": "2026-01-02T10:00", "scheduledEnd": "2026-01-02T09:00"}),
+    ("PATCH", "/api/complaints/none", {"status": "FLYING"}),
+])
+def test_invalid_input_is_422(method, path, body):
+    r = client.request(method, path, json=body)
+    assert r.status_code == 422, (r.status_code, r.text)
+    assert isinstance(r.json()["detail"], str)
+
+
+def test_malformed_stored_coords_do_not_crash():
+    """Rows written before validation existed must not break maps/predictions."""
+    from database import SessionLocal
+    from models import Zone
+
+    db = SessionLocal()
+    db.add(Zone(zone_id="legacy_bad", name="Legacy", coords=[[1], "x", [None, 2]], type="MIXED",
+                pop_density=1000, crowd_base=1, lighting=0.5, cctv_density=0.5, police_score=0.5,
+                patrol_freq=1, risk_base=0.4, crime_rates={}))
+    db.commit()
+    db.close()
+    for path in ["/api/hotspots/data", "/api/hotspots/all-coordinates", "/api/crowd/zones/current",
+                 "/api/crowd/heatmap", "/api/crowd/alerts", "/api/predictions/day/2026-11-20?num_patrols=3"]:
+        assert client.get(path).status_code == 200, path
+
+
+def test_checkpoint_cannot_exceed_total():
+    p = client.post("/api/patrols", json={"checkpoints": [{"id": 1}], "totalCheckpoints": 1}).json()
+    assert client.post(f"/api/patrols/{p['id']}/checkpoint").status_code == 200
+    assert client.post(f"/api/patrols/{p['id']}/checkpoint").status_code == 409
+
+
+def test_health_reports_database():
+    body = anon.get("/api/health").json()
+    assert body["databaseReachable"] is True
+
+
+# ─── Assistant ─────────────────────────────────────────
+
+def _reset_assistant_limit():
+    from routers.assistant import _chat_limiter
+    _chat_limiter._events.clear()
+
+
+@pytest.mark.parametrize("message,intent,lang", [
+    ("emergency numbers", "emergency", "en"),
+    ("मुझे आपातकालीन नंबर चाहिए", "emergency", "hi"),
+    ("ఎఫ్ఐఆర్ ఎలా నమోదు చేయాలి", "fir_howto", "te"),
+    ("அவசர எண்கள்", "emergency", "ta"),
+    ("ಹೆಚ್ಚು ಅಪಾಯದ ಪ್ರದೇಶಗಳು", "risk", "kn"),
+    ("ഉയർന്ന അപകട മേഖലകൾ", "risk", "ml"),
+    ("ભીડનું સ્તર", "crowd", "gu"),
+    ("ଖୋଲା ଆଲର୍ଟ", "alerts", "or"),
+    ("ਐਮਰਜੈਂਸੀ ਨੰਬਰ", "emergency", "pa"),
+    ("ایف آئی آر کیسے درج کریں", "fir_howto", "ur"),
+    ("এফআইআৰ কেনেকৈ দাখিল কৰিব", "fir_howto", "as"),
+    ("অভিযোগের পরিসংখ্যান", "complaints", "bn"),
+    ("is it dangerous near gorai depot", "zone", "en"),
+    ("this is which", "unknown", "en"),
+])
+def test_assistant_understands_languages(message, intent, lang):
+    _reset_assistant_limit()
+    j = client.post("/api/assistant/chat", json={"message": message, "lang": "auto"}).json()
+    assert (j["intent"], j["lang"]) == (intent, lang)
+    assert j["reply"]
+
+
+def test_assistant_every_language_and_suggestion():
+    from services.assistant_i18n import LANGUAGES, T
+    for code in LANGUAGES:
+        _reset_assistant_limit()
+        for key in T[code]["s"]:
+            j = client.post("/api/assistant/chat", json={"intent": key, "lang": code}).json()
+            assert j["lang"] == code and j["reply"].strip(), (code, key)
+            assert "{" not in j["reply"], (code, key)   # no unfilled placeholders
+
+
+def test_assistant_public_mode_hides_police_data():
+    _reset_assistant_limit()
+    for msg in ["high risk zones", "open alerts", "complaint stats", "gorai depot"]:
+        j = anon.post("/api/assistant/chat", json={"message": msg}).json()
+        assert j["intent"] in ("risk", "alerts", "complaints", "unknown")
+        assert "sign in" in j["reply"].lower() or j["intent"] == "unknown"
+    j = anon.post("/api/assistant/chat", json={"message": "emergency"}).json()
+    assert "112" in j["reply"]
+
+
+def test_assistant_explicit_language_choice():
+    _reset_assistant_limit()
+    j = client.post("/api/assistant/chat", json={"message": "गर्दीची पातळी", "lang": "mr"}).json()
+    assert j["lang"] == "mr"
+    # typing in another script switches the reply language
+    j = client.post("/api/assistant/chat", json={"message": "அவசர எண்கள்", "lang": "hi"}).json()
+    assert j["lang"] == "ta"
+
+
+def test_assistant_rate_limited_and_validated():
+    _reset_assistant_limit()
+    assert anon.post("/api/assistant/chat", json={"message": "x" * 2000}).status_code == 422
+    codes = [anon.post("/api/assistant/chat", json={"message": "hi"}).status_code for _ in range(45)]
+    assert 429 in codes
+    _reset_assistant_limit()
+
+
+def test_seeded_sessions_survive_a_fresh_serverless_instance():
+    """Each serverless instance seeds its own temporary DB; a token issued by one
+    instance must stay valid on another (same ids + same password hash)."""
+    from database import SessionLocal
+    from models import PoliceOfficer
+    from security import hash_password, seeded_salt
+    from seed import DEMO_ADMIN_EMAIL, demo_password
+
+    db = SessionLocal()
+    stored = db.query(PoliceOfficer).filter(PoliceOfficer.email == DEMO_ADMIN_EMAIL).first().password_hash
+    db.close()
+    # What a brand-new instance would compute when seeding
+    assert stored == hash_password(demo_password(), seeded_salt(DEMO_ADMIN_EMAIL))

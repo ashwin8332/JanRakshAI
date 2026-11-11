@@ -166,13 +166,9 @@ class CrimePredictionEngine:
 
     @staticmethod
     def _centroid(zone: Dict[str, Any]) -> Tuple[float, float]:
-        coords = zone.get("coords") or []
-        if not coords:
-            return 19.23, 72.85
-        return (
-            sum(c[0] for c in coords) / len(coords),
-            sum(c[1] for c in coords) / len(coords),
-        )
+        from utils import centroid
+
+        return centroid(zone.get("coords"))
 
     def _subtype_distribution(self, zone_key: str, hour: int) -> Dict[str, float]:
         """Smoothed P(subtype | zone, hour)."""
@@ -331,8 +327,10 @@ class CrimePredictionEngine:
                 continue
             assigned, checkpoints, route_coords, crimes, risk = [], [], [], [], 0.0
             for pred in top:
+                from utils import safe_points
+
                 z = zone_dict.get(pred["zone_id"], {})
-                coords = z.get("coords") or [[19.23, 72.85]]
+                coords = safe_points(z.get("coords")) or [[19.23, 72.85]]
                 clat, clng = self._centroid(z)
                 assigned.append({
                     "zone_id": pred["zone_id"], "zone_name": pred.get("zone_name", ""),

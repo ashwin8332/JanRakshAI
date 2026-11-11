@@ -15,9 +15,10 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import Patrol, PatrolStatus, Zone
 from services.crime_engine import get_engine
-from utils import local_now
+from security import get_current_user, require_admin
+from utils import local_now, parse_date
 
-router = APIRouter(prefix="/api/predictions", tags=["predictions"])
+router = APIRouter(prefix="/api/predictions", tags=["predictions"], dependencies=[Depends(get_current_user)])
 
 
 # ─── Response Models ────────────────────────────────────
@@ -53,12 +54,7 @@ class DayPredictionResponse(BaseModel):
 # ─── Helpers ────────────────────────────────────────────
 
 def _parse_date(value: Optional[str]) -> date:
-    if not value:
-        return local_now().date()
-    try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid date, expected YYYY-MM-DD")
+    return parse_date(value, "date")
 
 
 def _zone_dict(z: Zone) -> Dict[str, Any]:
@@ -141,7 +137,7 @@ def get_day_predictions(date_str: str, num_patrols: int = Query(10, ge=1, le=20)
     )
 
 
-@router.post("/generate-patrols")
+@router.post("/generate-patrols", dependencies=[Depends(require_admin)])
 def generate_and_save_patrols(
     date_str: str = Query(...),
     num_patrols: int = Query(10, ge=1, le=20),

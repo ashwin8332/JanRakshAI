@@ -18,6 +18,11 @@ def gen_uuid():
     return str(uuid.uuid4())
 
 
+def utc_iso(dt):
+    """Serialize a naive-UTC timestamp with an explicit "Z" so browsers convert it to local time."""
+    return dt.isoformat() + "Z" if dt else None
+
+
 # ─── Enums ──────────────────────────────────────────────
 
 class Role(str, enum.Enum):
@@ -107,6 +112,8 @@ class PoliceOfficer(Base):
     phone = Column(String, nullable=True)
     role = Column(String, default=Role.OFFICER.value)
     status = Column(String, default=OfficerStatus.INVITED.value)
+    password_hash = Column(String, nullable=True)
+    last_login_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -128,8 +135,10 @@ class PoliceOfficer(Base):
             "phone": self.phone,
             "role": self.role,
             "status": self.status,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
-            "updatedAt": self.updated_at.isoformat() if self.updated_at else None,
+            "hasPassword": bool(self.password_hash),
+            "lastLoginAt": utc_iso(self.last_login_at),
+            "createdAt": utc_iso(self.created_at),
+            "updatedAt": utc_iso(self.updated_at),
         }
 
 
@@ -176,8 +185,8 @@ class Zone(Base):
             "riskBase": self.risk_base,
             "crimeRates": self.crime_rates or {},
             "riskScore": self.risk_score,
-            "lastUpdated": self.last_updated.isoformat() if self.last_updated else None,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "lastUpdated": utc_iso(self.last_updated),
+            "createdAt": utc_iso(self.created_at),
         }
 
 
@@ -223,9 +232,9 @@ class Patrol(Base):
             "signalStrength": self.signal_strength,
             "currentLat": self.current_lat,
             "currentLng": self.current_lng,
-            "lastLocationUpdate": self.last_location_update.isoformat() if self.last_location_update else None,
-            "startTime": self.start_time.isoformat() if self.start_time else None,
-            "endTime": self.end_time.isoformat() if self.end_time else None,
+            "lastLocationUpdate": utc_iso(self.last_location_update),
+            "startTime": utc_iso(self.start_time),
+            "endTime": utc_iso(self.end_time),
             "scheduledStart": self.scheduled_start.isoformat() if self.scheduled_start else None,
             "scheduledEnd": self.scheduled_end.isoformat() if self.scheduled_end else None,
             "routeData": self.route_data,
@@ -236,7 +245,7 @@ class Patrol(Base):
             "leadOfficerId": self.lead_officer_id,
             "distanceCovered": self.distance_covered,
             "incidentsReported": self.incidents_reported,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "createdAt": utc_iso(self.created_at),
             "zone": self.zone.to_dict() if self.zone else None,
             "leadOfficer": self.lead_officer.to_dict() if self.lead_officer else None,
             "officers": [o.to_dict() for o in self.officers] if self.officers else [],
@@ -290,9 +299,9 @@ class Complaint(Base):
             "handlerId": self.handler_id,
             "zoneId": self.zone_id,
             "resolution": self.resolution,
-            "resolvedAt": self.resolved_at.isoformat() if self.resolved_at else None,
+            "resolvedAt": utc_iso(self.resolved_at),
             "linkedFirId": self.linked_fir_id,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "createdAt": utc_iso(self.created_at),
         }
 
 
@@ -360,8 +369,8 @@ class FIR(Base):
             "patrolId": self.patrol_id,
             "investigationNotes": self.investigation_notes,
             "closureReason": self.closure_reason,
-            "closedAt": self.closed_at.isoformat() if self.closed_at else None,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "closedAt": utc_iso(self.closed_at),
+            "createdAt": utc_iso(self.created_at),
         }
 
 
@@ -393,13 +402,13 @@ class Alert(Base):
             "message": self.message,
             "priority": self.priority,
             "acknowledged": self.acknowledged,
-            "acknowledgedAt": self.acknowledged_at.isoformat() if self.acknowledged_at else None,
+            "acknowledgedAt": utc_iso(self.acknowledged_at),
             "acknowledgedById": self.acknowledged_by_id,
             "zoneId": self.zone_id,
             "patrolId": self.patrol_id,
             "createdById": self.created_by_id,
             "metadata": self.metadata_json,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "createdAt": utc_iso(self.created_at),
         }
 
 
@@ -426,7 +435,7 @@ class CrowdReading(Base):
             "estimatedCount": self.estimated_count,
             "source": self.source,
             "confidence": self.confidence,
-            "timestamp": self.timestamp.isoformat() if self.timestamp else None,
+            "timestamp": utc_iso(self.timestamp),
             "metadata": self.metadata_json,
         }
 
@@ -461,7 +470,7 @@ class CrowdPrediction(Base):
             "confidence": self.confidence,
             "modelVersion": self.model_version,
             "factors": self.factors,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "createdAt": utc_iso(self.created_at),
         }
 
 
@@ -487,7 +496,7 @@ class ContactRequest(Base):
             "message": self.message,
             "phone": self.phone,
             "status": self.status,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "createdAt": utc_iso(self.created_at),
         }
 
 
@@ -515,5 +524,5 @@ class AccessRequest(Base):
             "reason": self.reason,
             "phone": self.phone,
             "status": self.status,
-            "createdAt": self.created_at.isoformat() if self.created_at else None,
+            "createdAt": utc_iso(self.created_at),
         }

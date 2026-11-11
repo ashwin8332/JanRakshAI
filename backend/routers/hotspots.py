@@ -11,18 +11,18 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import Zone
+from security import get_current_user
 from services.crime_engine import get_engine
+from utils import centroid, safe_points
 
-router = APIRouter(prefix="/api/hotspots", tags=["hotspots"])
+router = APIRouter(prefix="/api/hotspots", tags=["hotspots"], dependencies=[Depends(get_current_user)])
 
 DATASET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
 CRIME_CSV = os.path.join(DATASET_DIR, "crime_dataset.csv")
 
 
 def _centroid(coords):
-    if not coords:
-        return 19.08, 72.88
-    return sum(c[0] for c in coords) / len(coords), sum(c[1] for c in coords) / len(coords)
+    return centroid(coords, (19.08, 72.88))
 
 
 @lru_cache(maxsize=1)
@@ -64,7 +64,7 @@ def get_hotspot_data(db: Session = Depends(get_db)):
     zones = db.query(Zone).order_by(Zone.risk_base.desc()).all()
     hotspots = []
     for z in zones:
-        coords = z.coords or []
+        coords = safe_points(z.coords)
         lat, lng = _centroid(coords)
         hotspots.append({
             "zoneId": z.zone_id,
@@ -84,7 +84,7 @@ def get_hotspot_data(db: Session = Depends(get_db)):
 def get_all_coordinates(db: Session = Depends(get_db)):
     result = []
     for z in db.query(Zone).all():
-        for c in z.coords or []:
+        for c in safe_points(z.coords):
             result.append({"lat": c[0], "lng": c[1], "zone": z.name, "risk": z.risk_base})
     return result
 
@@ -92,8 +92,8 @@ def get_all_coordinates(db: Session = Depends(get_db)):
 @router.get("/crimes")
 def get_crimes(
     limit: int = Query(3000, ge=1, le=10000, description="Max records (evenly sampled across the dataset)"),
-    zone_id: Optional[str] = Query(None, description="Filter by dataset zone id"),
-    category: Optional[str] = None,
+    zone_id: Optional[str] = Query(None, max_length=64, description="Filter by dataset zone id"),
+    category: Optional[str] = Query(None, max_length=40),
 ):
     """Historical crime records for map plotting.
 
