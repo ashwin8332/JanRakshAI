@@ -1,0 +1,19 @@
+# Not needed by the serverless function – keeps the upload & bundle small
+.venv
+venv
+__pycache__
+*.pyc
+.env
+.env.*
+!.env.example
+*.db
+tests
+scripts
+requirements-dev.txt
+dataset/EDA.ipynb
+dataset/generator.py
+dataset/X_train.csv
+dataset/X_test.csv
+dataset/y_train.csv
+dataset/y_test.csv
+dataset/*.joblib

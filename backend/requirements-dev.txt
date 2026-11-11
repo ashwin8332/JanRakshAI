@@ -1,0 +1,9 @@
+# Offline tooling: retraining / rebuilding dataset/model_artifacts.json,
+# running dataset/EDA.ipynb and the test-suite. Not needed in production.
+-r requirements.txt
+pandas
+xgboost
+scikit-learn
+joblib
+httpx
+pytest

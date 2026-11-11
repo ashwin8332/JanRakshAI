@@ -8,14 +8,22 @@ from typing import Optional
 from datetime import datetime
 
 from database import get_db
-from models import FIR, FIRStatus
+from models import FIR, FIRStatus, Patrol, Zone
+from utils import next_sequence, parse_datetime, require_officer
 
 router = APIRouter(prefix="/api/firs", tags=["firs"])
 
 
 def _next_fir_number(db: Session) -> str:
-    count = db.query(func.count(FIR.id)).scalar() or 0
-    return f"FIR-{str(count + 1).zfill(5)}"
+    return next_sequence(db, FIR.fir_number, "FIR")
+
+
+def _resolve_zone(db: Session, zone_id: Optional[str]) -> Optional[str]:
+    if not zone_id:
+        return None
+    from sqlalchemy import or_
+    zone = db.query(Zone).filter(or_(Zone.id == zone_id, Zone.zone_id == zone_id)).first()
+    return zone.id if zone else None
 
 
 class FIRCreate(BaseModel):
@@ -43,7 +51,7 @@ class FIRUpdate(BaseModel):
     closureReason: Optional[str] = None
 
 
-@router.get("/")
+@router.get("")
 def get_firs(
     status: Optional[str] = None,
     incidentType: Optional[str] = None,
@@ -83,12 +91,17 @@ def get_fir(fir_id: str, db: Session = Depends(get_db)):
     return fir.to_dict()
 
 
-@router.post("/")
+@router.post("")
 def create_fir(data: FIRCreate, db: Session = Depends(get_db)):
+    incident_date = parse_datetime(data.incidentDate, "incidentDate")
+    if incident_date is None:
+        raise HTTPException(status_code=422, detail="incidentDate is required")
+    require_officer(db, data.registeredById)
+    patrol_id = data.patrolId if data.patrolId and db.query(Patrol).filter(Patrol.id == data.patrolId).first() else None
     fir = FIR(
         fir_number=_next_fir_number(db),
         incident_type=data.incidentType,
-        incident_date=datetime.fromisoformat(data.incidentDate),
+        incident_date=incident_date,
         incident_time=data.incidentTime,
         location=data.location,
         latitude=data.latitude,
@@ -101,8 +114,8 @@ def create_fir(data: FIRCreate, db: Session = Depends(get_db)):
         accused_name=data.accusedName,
         accused_description=data.accusedDescription,
         registered_by_id=data.registeredById,
-        zone_id=data.zoneId,
-        patrol_id=data.patrolId,
+        zone_id=_resolve_zone(db, data.zoneId),
+        patrol_id=patrol_id,
         status=FIRStatus.FILED.value,
     )
     db.add(fir)
@@ -135,6 +148,7 @@ def assign_fir(fir_id: str, officer_id: str, db: Session = Depends(get_db)):
     fir = db.query(FIR).filter(FIR.id == fir_id).first()
     if not fir:
         raise HTTPException(status_code=404, detail="FIR not found")
+    require_officer(db, officer_id)
     fir.assigned_to_id = officer_id
     fir.status = FIRStatus.UNDER_INVESTIGATION.value
     db.commit()
