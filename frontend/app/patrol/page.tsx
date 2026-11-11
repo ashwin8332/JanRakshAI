@@ -100,7 +100,7 @@ export default function PatrolDashboard() {
 
             {/* Actions */}
             <div className="grid grid-cols-2 gap-3">
-              <Link href="/patrol/route">
+              <Link href="/patrol/routes">
                 <Button className="w-full gap-2">
                   <Navigation className="h-4 w-4" />
                   View Route

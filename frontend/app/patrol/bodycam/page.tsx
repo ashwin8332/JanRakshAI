@@ -15,6 +15,14 @@ import { Button } from "@/components/ui/button"
 
 export default function BodycamControl() {
   const [isRecording, setIsRecording] = useState(false)
+  // Rendered only on the client (avoids a server/client hydration mismatch) and ticks every second
+  const [clock, setClock] = useState<string>("")
+  useEffect(() => {
+    const tick = () => setClock(new Date().toLocaleTimeString())
+    tick()
+    const id = setInterval(tick, 1000)
+    return () => clearInterval(id)
+  }, [])
   const [recordingTime, setRecordingTime] = useState(0)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -89,7 +97,7 @@ export default function BodycamControl() {
 
             {/* Time overlay */}
             <div className="absolute bottom-4 right-4 text-sm font-mono text-card bg-foreground/70 px-2 py-1 rounded">
-              {new Date().toLocaleTimeString()}
+              {clock}
             </div>
           </div>
 
