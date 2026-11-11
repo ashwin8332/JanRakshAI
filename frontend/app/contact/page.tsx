@@ -1,249 +1,204 @@
 "use client"
 
-import React, { useState } from "react"
-import Link from "next/link"
-import {
-  Shield,
-  Mail,
-  Phone,
-  MapPin,
-  Send,
-  MessageSquare,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-} from "lucide-react"
+import React, { Suspense, useEffect, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { AlertCircle, CheckCircle2, Clock, Loader2, Mail, MapPin, MessageSquare, Phone, Send, ShieldAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { publicAPI } from "@/lib/api"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import SiteHeader from "@/components/site/site-header"
+import SiteFooter from "@/components/site/site-footer"
+import PageHero, { Highlight } from "@/components/site/page-hero"
+import { errorMessage, publicAPI } from "@/lib/api"
 
-const honeypotValue = (e: React.FormEvent) =>
-  ((e.currentTarget as HTMLFormElement).elements.namedItem("website") as HTMLInputElement | null)?.value || undefined
+const EMPTY = { name: "", email: "", phone: "", subject: "", message: "" }
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+const MAX_MESSAGE = 5000
 
-/* ─── Navbar ───────────────────────────────────────────────────────────────── */
-function Navbar() {
-  const [scrolled, setScrolled] = React.useState(false)
-  React.useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40)
-    window.addEventListener("scroll", onScroll)
-    return () => window.removeEventListener("scroll", onScroll)
-  }, [])
-  const navLinks = [
-    { href: "/about", label: "About" },
-    { href: "/contact", label: "Contact" },
-    { href: "/events", label: "Events" },
-    { href: "/request", label: "Request" },
-  ]
-  return (
-    <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${scrolled ? "bg-slate-900/90 backdrop-blur-xl border-b border-white/10 shadow-2xl" : "bg-slate-950/80 backdrop-blur-xl border-b border-white/5"}`}>
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-20 items-center justify-between">
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="relative h-12 w-12 rounded-full overflow-hidden ring-2 ring-orange-400/60 group-hover:ring-orange-400 transition-all duration-300 shadow-lg shadow-orange-500/20">
-              <img src="/logo.svg" alt="JanRakshAI" className="h-full w-full object-cover" />
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xl font-bold text-white tracking-tight">JanRaksh<span className="text-orange-400">AI</span></span>
-              <p className="text-[10px] text-white/50 font-medium uppercase tracking-[0.2em] -mt-0.5">Smart Safety Intelligence</p>
-            </div>
-          </Link>
-          <div className="hidden md:flex items-center gap-1">
-            {navLinks.map((l) => (
-              <Link key={l.href} href={l.href} className="px-4 py-2 text-sm font-medium text-white/70 hover:text-white rounded-lg hover:bg-white/10 transition-all duration-200">{l.label}</Link>
-            ))}
-          </div>
-          <div className="hidden md:flex items-center gap-3">
-            <Link href="/login"><Button variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 border border-white/20 px-5">Sign In</Button></Link>
-          </div>
-        </div>
-      </div>
-    </nav>
-  )
-}
+const CONTACTS = [
+  { icon: Mail, label: "Email", value: "contact@janrakshai.in", href: "mailto:contact@janrakshai.in" },
+  { icon: Phone, label: "Phone", value: "+91 22 2222 3333", href: "tel:+912222223333" },
+  { icon: MapPin, label: "Address", value: "Mumbai, Maharashtra, India" },
+  { icon: Clock, label: "Hours", value: "Mon – Fri, 9 AM – 6 PM IST" },
+]
 
-/* ─── Footer ───────────────────────────────────────────────────────────────── */
-function Footer() {
-  return (
-    <footer className="border-t border-white/10 bg-slate-950 py-12 text-center text-white/50 text-sm">
-      <p>&copy; {new Date().getFullYear()} JanRakshAI. All rights reserved.</p>
-    </footer>
-  )
-}
-
-export default function ContactPage() {
-  const [form, setForm] = useState({ name: "", email: "", subject: "", message: "", phone: "" })
+function ContactForm() {
+  const params = useSearchParams()
+  const [form, setForm] = useState(EMPTY)
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [status, setStatus] = useState<"idle" | "sending" | "success" | "error">("idle")
+  const [serverError, setServerError] = useState("")
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // Pre-fill the subject from links such as /contact?subject=Partnership%20enquiry
+  useEffect(() => {
+    const subject = params.get("subject")
+    if (subject) setForm((f) => ({ ...f, subject: subject.slice(0, 200) }))
+  }, [params])
+
+  const errors = {
+    name: !form.name.trim() ? "Please enter your name." : "",
+    email: !form.email.trim() ? "Please enter your email." : !EMAIL_RE.test(form.email.trim()) ? "Enter a valid email address." : "",
+    phone: form.phone && !/^[0-9+()\-.\s]{6,20}$/.test(form.phone) ? "Enter a valid phone number." : "",
+    subject: !form.subject.trim() ? "Please add a subject." : "",
+    message: form.message.trim().length < 10 ? "Please write at least 10 characters." : "",
+  }
+  const hasErrors = Object.values(errors).some(Boolean)
+
+  const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }))
+  const blur = (k: string) => () => setTouched((t) => ({ ...t, [k]: true }))
+  const show = (k: keyof typeof errors) => touched[k] && errors[k]
+
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    setTouched({ name: true, email: true, phone: true, subject: true, message: true })
+    if (hasErrors) return
+    const website = (e.currentTarget.elements.namedItem("website") as HTMLInputElement | null)?.value || undefined
     setStatus("sending")
+    setServerError("")
     try {
-      await publicAPI.submitContact({ ...form, phone: form.phone || undefined, website: honeypotValue(e) })
+      await publicAPI.submitContact({
+        name: form.name.trim(), email: form.email.trim(), subject: form.subject.trim(),
+        message: form.message.trim(), phone: form.phone.trim() || undefined, website,
+      })
       setStatus("success")
-      setForm({ name: "", email: "", subject: "", message: "", phone: "" })
-    } catch {
+      setForm(EMPTY)
+      setTouched({})
+    } catch (err) {
+      setServerError(errorMessage(err, "Something went wrong. Please try again."))
       setStatus("error")
     }
   }
 
+  if (status === "success") {
+    return (
+      <div className="flex flex-col items-center gap-4 py-10 text-center" role="status">
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/15">
+          <CheckCircle2 className="h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+        </span>
+        <h3 className="text-xl font-semibold">Message sent</h3>
+        <p className="max-w-sm text-sm text-muted-foreground">Thank you for reaching out. We usually reply within one working day.</p>
+        <Button variant="outline" onClick={() => setStatus("idle")}>Send another message</Button>
+      </div>
+    )
+  }
+
+  const field = "aria-[invalid=true]:border-destructive aria-[invalid=true]:ring-destructive/20"
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <Navbar />
+    <form onSubmit={submit} noValidate className="relative space-y-5">
+      {/* Honeypot: hidden from people; bots that fill it are ignored by the server */}
+      <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+        <label htmlFor="website">Website</label>
+        <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
+      </div>
 
-      {/* Hero */}
-      <section className="relative pt-32 pb-16 overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-b from-indigo-600/10 via-transparent to-transparent" />
-        <div className="relative mx-auto max-w-4xl px-4 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-sm font-medium mb-8">
-            <MessageSquare className="w-4 h-4" />
-            Get In Touch
-          </div>
-          <h1 className="text-4xl md:text-5xl font-bold mb-6">
-            Contact <span className="text-orange-400">Us</span>
-          </h1>
-          <p className="text-lg text-white/60 max-w-xl mx-auto">
-            Have questions about JanRakshAI? We&apos;d love to hear from you. Fill out the form below or reach us directly.
-          </p>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor="c-name">Full name *</Label>
+          <Input id="c-name" placeholder="Your name" autoComplete="name" maxLength={120} value={form.name}
+            onChange={set("name")} onBlur={blur("name")} aria-invalid={!!show("name")} className={field} />
+          {show("name") && <p className="text-xs text-destructive">{errors.name}</p>}
         </div>
-      </section>
+        <div className="space-y-2">
+          <Label htmlFor="c-email">Email *</Label>
+          <Input id="c-email" type="email" placeholder="you@example.com" autoComplete="email" maxLength={254} value={form.email}
+            onChange={set("email")} onBlur={blur("email")} aria-invalid={!!show("email")} className={field} />
+          {show("email") && <p className="text-xs text-destructive">{errors.email}</p>}
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="c-phone">Phone (optional)</Label>
+          <Input id="c-phone" type="tel" inputMode="tel" placeholder="+91 XXXXX XXXXX" autoComplete="tel" maxLength={20} value={form.phone}
+            onChange={set("phone")} onBlur={blur("phone")} aria-invalid={!!show("phone")} className={field} />
+          {show("phone") && <p className="text-xs text-destructive">{errors.phone}</p>}
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="c-subject">Subject *</Label>
+          <Input id="c-subject" placeholder="How can we help?" maxLength={200} value={form.subject}
+            onChange={set("subject")} onBlur={blur("subject")} aria-invalid={!!show("subject")} className={field} />
+          {show("subject") && <p className="text-xs text-destructive">{errors.subject}</p>}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <Label htmlFor="c-message">Message *</Label>
+          <span className="text-xs text-muted-foreground">{form.message.length}/{MAX_MESSAGE}</span>
+        </div>
+        <Textarea id="c-message" rows={6} placeholder="Tell us more..." maxLength={MAX_MESSAGE} value={form.message}
+          onChange={set("message")} onBlur={blur("message")} aria-invalid={!!show("message")} className={field} />
+        {show("message") && <p className="text-xs text-destructive">{errors.message}</p>}
+      </div>
 
-      {/* Content */}
-      <section className="pb-20">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="grid lg:grid-cols-5 gap-12">
-            {/* Contact Details */}
-            <div className="lg:col-span-2 space-y-6">
-              <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/10 rounded-2xl p-6">
-                <h3 className="text-lg font-semibold text-white mb-6">Contact Information</h3>
-                {[
-                  { icon: Mail, label: "Email", value: "contact@janrakshai.in", href: "mailto:contact@janrakshai.in" },
-                  { icon: Phone, label: "Phone", value: "+91 22 2222 3333", href: "tel:+912222223333" },
-                  { icon: MapPin, label: "Address", value: "Mumbai, Maharashtra, India" },
-                  { icon: Clock, label: "Hours", value: "Mon – Fri, 9 AM – 6 PM IST" },
-                ].map((c) => (
-                  <div key={c.label} className="flex items-start gap-4 mb-5 last:mb-0">
-                    <div className="w-10 h-10 rounded-lg bg-indigo-500/20 flex items-center justify-center flex-none">
-                      <c.icon className="w-5 h-5 text-indigo-400" />
-                    </div>
+      {status === "error" && (
+        <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {serverError}
+        </p>
+      )}
+
+      <Button type="submit" size="lg" disabled={status === "sending"} className="w-full bg-orange-500 text-white hover:bg-orange-600 sm:w-auto">
+        {status === "sending" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+        {status === "sending" ? "Sending…" : "Send message"}
+      </Button>
+    </form>
+  )
+}
+
+export default function ContactPage() {
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      <SiteHeader />
+      <PageHero
+        icon={MessageSquare}
+        eyebrow="Get in touch"
+        title={<>Contact <Highlight>us</Highlight></>}
+        description="Questions about JanRakshAI, a demo for your team or a partnership? Send us a message."
+      />
+
+      <section className="px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mx-auto grid max-w-6xl gap-8 lg:grid-cols-5">
+          <aside className="space-y-5 lg:col-span-2">
+            <div className="rounded-2xl border border-border bg-card p-6">
+              <h2 className="text-lg font-semibold">Contact information</h2>
+              <ul className="mt-5 space-y-5">
+                {CONTACTS.map((c) => (
+                  <li key={c.label} className="flex items-start gap-4">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><c.icon className="h-5 w-5" /></span>
                     <div>
-                      <p className="text-xs text-white/50 font-medium uppercase tracking-wider mb-1">{c.label}</p>
+                      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{c.label}</p>
                       {c.href ? (
-                        <a href={c.href} className="text-sm text-white/80 hover:text-orange-400 transition-colors">{c.value}</a>
+                        <a href={c.href} className="font-medium text-foreground hover:text-primary">{c.value}</a>
                       ) : (
-                        <p className="text-sm text-white/80">{c.value}</p>
+                        <p className="font-medium text-foreground">{c.value}</p>
                       )}
                     </div>
-                  </div>
+                  </li>
                 ))}
-              </div>
-
-              <div className="bg-gradient-to-br from-orange-500/10 to-indigo-500/10 border border-orange-500/20 rounded-2xl p-6">
-                <h3 className="text-lg font-semibold text-white mb-2">Emergency?</h3>
-                <p className="text-sm text-white/60 mb-4">For urgent safety concerns, please contact your local police station or dial emergency services.</p>
-                <a href="tel:112" className="flex items-center gap-2 text-2xl font-bold text-orange-400 hover:text-orange-300">
-                  <Phone className="h-6 w-6" /> 112
-                </a>
-                <p className="text-xs text-white/50 mt-1">All-India emergency number (police, fire, ambulance) · Police: 100 · Women helpline: 1091</p>
-              </div>
+              </ul>
             </div>
 
-            {/* Form */}
-            <div className="lg:col-span-3">
-              <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/10 rounded-2xl p-8">
-                <h3 className="text-lg font-semibold text-white mb-6">Send a Message</h3>
-
-                {status === "success" && (
-                  <div className="flex items-center gap-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4 mb-6">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-none" />
-                    <p className="text-sm text-emerald-300">Message sent successfully! We&apos;ll respond within 24 hours.</p>
-                  </div>
-                )}
-                {status === "error" && (
-                  <div className="flex items-center gap-3 bg-red-500/10 border border-red-500/20 rounded-xl p-4 mb-6">
-                    <AlertCircle className="w-5 h-5 text-red-400 flex-none" />
-                    <p className="text-sm text-red-300">Something went wrong. Please try again.</p>
-                  </div>
-                )}
-
-                <form onSubmit={handleSubmit} className="relative space-y-5">
-                {/* Honeypot: hidden from people, bots that fill it are ignored by the server */}
-                <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
-                  <label htmlFor="website">Website</label>
-                  <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
-                </div>
-                  <div className="grid sm:grid-cols-2 gap-5">
-                    <div>
-                      <label className="block text-xs text-white/50 font-medium uppercase tracking-wider mb-2">Full Name *</label>
-                      <input
-                        type="text"
-                        required
-                        value={form.name}
-                        onChange={(e) => setForm({ ...form, name: e.target.value })}
-                        className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30 text-sm focus:outline-none focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 transition-all"
-                        placeholder="Your name"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-white/50 font-medium uppercase tracking-wider mb-2">Email *</label>
-                      <input
-                        type="email"
-                        required
-                        value={form.email}
-                        onChange={(e) => setForm({ ...form, email: e.target.value })}
-                        className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30 text-sm focus:outline-none focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 transition-all"
-                        placeholder="you@example.com"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid sm:grid-cols-2 gap-5">
-                    <div>
-                      <label className="block text-xs text-white/50 font-medium uppercase tracking-wider mb-2">Phone</label>
-                      <input
-                        type="tel"
-                        value={form.phone}
-                        onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                        className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30 text-sm focus:outline-none focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 transition-all"
-                        placeholder="+91 XXXXX XXXXX"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-white/50 font-medium uppercase tracking-wider mb-2">Subject *</label>
-                      <input
-                        type="text"
-                        required
-                        value={form.subject}
-                        onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                        className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30 text-sm focus:outline-none focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 transition-all"
-                        placeholder="How can we help?"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs text-white/50 font-medium uppercase tracking-wider mb-2">Message *</label>
-                    <textarea
-                      required
-                      rows={5}
-                      value={form.message}
-                      onChange={(e) => setForm({ ...form, message: e.target.value })}
-                      className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30 text-sm focus:outline-none focus:border-indigo-400/50 focus:ring-1 focus:ring-indigo-400/30 transition-all resize-none"
-                      placeholder="Tell us more..."
-                    />
-                  </div>
-                  <Button
-                    type="submit"
-                    disabled={status === "sending"}
-                    className="w-full bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white shadow-lg shadow-orange-500/25 py-6 text-base border-0 disabled:opacity-50"
-                  >
-                    {status === "sending" ? "Sending..." : "Send Message"}
-                    <Send className="ml-2 w-4 h-4" />
-                  </Button>
-                </form>
-              </div>
+            <div className="rounded-2xl border border-red-500/30 bg-gradient-to-br from-red-500/10 to-orange-500/10 p-6">
+              <h2 className="flex items-center gap-2 text-lg font-semibold"><ShieldAlert className="h-5 w-5 text-red-500" /> Emergency?</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                This form is not monitored around the clock. For urgent help, call the all-India emergency number.
+              </p>
+              <a href="tel:112" className="mt-4 flex items-center gap-2 text-3xl font-extrabold text-red-600 hover:text-red-500 dark:text-red-400">
+                <Phone className="h-7 w-7" /> 112
+              </a>
+              <p className="mt-1 text-xs text-muted-foreground">Police 100 · Women helpline 1091 · Cyber crime 1930</p>
             </div>
+          </aside>
+
+          <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8 lg:col-span-3">
+            <h2 className="text-lg font-semibold">Send a message</h2>
+            <p className="mb-6 mt-1 text-sm text-muted-foreground">Fields marked * are required.</p>
+            <Suspense fallback={<Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}>
+              <ContactForm />
+            </Suspense>
           </div>
         </div>
       </section>
 
-      <Footer />
+      <SiteFooter />
     </div>
   )
 }

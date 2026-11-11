@@ -37,6 +37,10 @@ class PatrolUpdate(BaseModel):
     status: Optional[CI(PatrolStatusIn)] = None
     bodycamStatus: Optional[CI(BodycamStatusIn)] = None
     signalStrength: Optional[CI(SignalStrengthIn)] = None
+    # Admin-only assignment changes
+    zoneId: OptShortText = None
+    leadOfficerId: Optional[str] = Field(default=None, max_length=64)
+    officerIds: Optional[List[str]] = Field(default=None, max_length=20)
 
 
 class LocationUpdate(BaseModel):
@@ -144,8 +148,32 @@ def create_patrol(data: PatrolCreate, db: Session = Depends(get_db)):
 
 
 @router.patch("/{patrol_id}")
-def update_patrol(patrol_id: str, data: PatrolUpdate, db: Session = Depends(get_db)):
+def update_patrol(patrol_id: str, data: PatrolUpdate, user=Depends(get_current_user), db: Session = Depends(get_db)):
     patrol = _get(db, patrol_id)
+    fields = data.model_dump(exclude_unset=True)
+    assignment = {"zoneId", "leadOfficerId", "officerIds"} & set(fields)
+    if assignment and user.role != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only administrators can change patrol assignments")
+    if "zoneId" in fields:
+        if data.zoneId:
+            zone = db.query(Zone).filter(or_(Zone.id == data.zoneId, Zone.zone_id == data.zoneId)).first()
+            if not zone:
+                raise HTTPException(status_code=404, detail="Zone not found")
+            patrol.zone_id = zone.id
+        else:
+            patrol.zone_id = None
+    if "leadOfficerId" in fields:
+        if data.leadOfficerId:
+            require_officer(db, data.leadOfficerId)
+        patrol.lead_officer_id = data.leadOfficerId or None
+    if data.officerIds is not None:
+        members = []
+        for oid in dict.fromkeys(data.officerIds):
+            officer = db.query(PoliceOfficer).filter(PoliceOfficer.id == oid).first()
+            if not officer:
+                raise HTTPException(status_code=404, detail=f"Officer {oid} not found")
+            members.append(officer)
+        patrol.officers = members
     if data.status is not None:
         patrol.status = data.status.value
         if data.status in (PatrolStatusIn.COMPLETED, PatrolStatusIn.CANCELLED) and not patrol.end_time:

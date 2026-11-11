@@ -56,6 +56,7 @@ class ComplaintUpdate(BaseModel):
     status: Optional[CI(ComplaintStatusIn)] = None
     priority: Optional[CI(PriorityIn)] = None
     handlerId: OptShortText = None
+    zoneId: OptShortText = None
 
 
 @router.get("")
@@ -133,6 +134,11 @@ def update_complaint(complaint_id: str, data: ComplaintUpdate, db: Session = Dep
     if data.handlerId:
         require_officer(db, data.handlerId)
         c.handler_id = data.handlerId
+    if data.zoneId:
+        zone_db_id = _resolve_zone(db, data.zoneId)
+        if not zone_db_id:
+            raise HTTPException(status_code=404, detail="Zone not found")
+        c.zone_id = zone_db_id
     c.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(c)

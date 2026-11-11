@@ -1,10 +1,10 @@
 """FIRs Router"""
 
 from datetime import datetime, timedelta
-from typing import Annotated, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,14 @@ from utils import local_now, next_sequence, parse_datetime, require_officer
 router = APIRouter(prefix="/api/firs", tags=["firs"], dependencies=[Depends(get_current_user)])
 
 TimeOfDay = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$")]
+
+# Photo evidence: up to 3 compressed images, sent as data URLs (about 400 KB max each)
+EvidenceImage = Annotated[str, StringConstraints(max_length=550_000, pattern=r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")]
+
+
+class EvidenceItem(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    image: EvidenceImage
 
 
 def _next_fir_number(db: Session) -> str:
@@ -57,6 +65,7 @@ class FIRCreate(BaseModel):
     registeredById: OptShortText = None
     zoneId: OptShortText = None
     patrolId: OptShortText = None
+    evidence: Optional[List[EvidenceItem]] = Field(default=None, max_length=3)
 
 
 class FIRUpdate(BaseModel):
@@ -141,6 +150,7 @@ def create_fir(data: FIRCreate, user=Depends(get_current_user), db: Session = De
         registered_by_id=registered_by,
         zone_id=_resolve_zone(db, data.zoneId),
         patrol_id=patrol_id,
+        evidence=[e.model_dump() for e in data.evidence] if data.evidence else None,
         status=FIRStatus.FILED.value,
     )
     db.add(fir)

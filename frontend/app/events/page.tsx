@@ -1,306 +1,171 @@
-"use client"
-
-import React from "react"
 import Link from "next/link"
+import type { Metadata } from "next"
 import {
-  Calendar,
-  MapPin,
-  Clock,
-  Users,
-  ArrowRight,
-  Shield,
-  Radio,
-  BarChart3,
-  BookOpen,
-  Award,
-  ExternalLink,
+  ArrowRight, Award, BarChart3, BookOpen, CalendarDays, CalendarX2, Clock, GraduationCap, Handshake, MapPin, Mic2,
+  Radio, Users, Video, type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import SiteHeader from "@/components/site/site-header"
+import SiteFooter from "@/components/site/site-footer"
+import PageHero, { Highlight } from "@/components/site/page-hero"
 
-/* ─── Navbar ───────────────────────────────────────────────────────────────── */
-function Navbar() {
-  const [scrolled, setScrolled] = React.useState(false)
-  React.useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40)
-    window.addEventListener("scroll", onScroll)
-    return () => window.removeEventListener("scroll", onScroll)
-  }, [])
-  const navLinks = [
-    { href: "/about", label: "About" },
-    { href: "/contact", label: "Contact" },
-    { href: "/events", label: "Events" },
-    { href: "/request", label: "Request" },
-  ]
+export const metadata: Metadata = {
+  title: "Events",
+  description: "Summits, demos, workshops and training programmes from JanRakshAI.",
+}
+
+// Re-evaluate hourly so events move from "upcoming" to "past" on their own
+export const revalidate = 3600
+
+interface SafetyEvent {
+  title: string
+  start: string // ISO date (IST)
+  end?: string
+  time?: string
+  location?: string
+  /** Only the month is known */
+  monthOnly?: boolean
+  description?: string
+  category: string
+  attendees: number
+  icon: LucideIcon
+}
+
+const EVENTS: SafetyEvent[] = [
+  { title: "Smart Policing Summit 2026", start: "2026-03-15", time: "10:00 AM – 5:00 PM", location: "Bombay Exhibition Centre, Mumbai", description: "Annual summit bringing together technology leaders and law enforcement to discuss AI-driven public safety innovations.", category: "Conference", attendees: 450, icon: Mic2 },
+  { title: "JanRakshAI Platform Demo Day", start: "2026-03-28", time: "2:00 PM – 4:00 PM", location: "Online (live stream)", description: "Live demonstration of the platform, including the crowd density module and real-time patrol tracking.", category: "Demo", attendees: 1200, icon: Video },
+  { title: "Community Safety Workshop – Dharavi", start: "2026-04-05", time: "9:00 AM – 12:00 PM", location: "Dharavi Community Hall, Mumbai", description: "Hands-on workshop for residents on public reporting features and safety best practices.", category: "Workshop", attendees: 120, icon: Users },
+  { title: "AI in Law Enforcement – Policy Roundtable", start: "2026-04-18", time: "11:00 AM – 3:00 PM", location: "Maharashtra Police Headquarters, Mumbai", description: "Closed-door discussion with senior IPS officers on ethical AI deployment in Indian police forces.", category: "Roundtable", attendees: 60, icon: Handshake },
+  { title: "Hackathon: Crime Analytics Challenge", start: "2026-05-10", end: "2026-05-11", time: "All day", location: "IIT Bombay, Powai", description: "48-hour hackathon for students and developers building new solutions with crime datasets.", category: "Hackathon", attendees: 300, icon: BarChart3 },
+  { title: "Officer Training: Predictive Patrol Tools", start: "2026-05-22", time: "8:00 AM – 2:00 PM", location: "Mumbai Police Training Academy", description: "Certified training on the patrol app, checkpoints, field FIRs and emergency alerts.", category: "Training", attendees: 80, icon: GraduationCap },
+  { title: "National Police Modernisation Conclave 2025", start: "2025-11-01", monthOnly: true, category: "Conference", attendees: 600, icon: Award },
+  { title: "JanRakshAI Beta Launch – Press Briefing", start: "2025-09-01", monthOnly: true, category: "Launch", attendees: 200, icon: Radio },
+  { title: "Data for Safety: A CSC Workshop", start: "2025-07-01", monthOnly: true, category: "Workshop", attendees: 95, icon: BarChart3 },
+  { title: "Ethics of Predictive Policing – Academic Panel", start: "2025-04-01", monthOnly: true, category: "Panel", attendees: 140, icon: BookOpen },
+]
+
+function todayIST() {
+  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
+}
+
+function formatDate(e: SafetyEvent) {
+  if (e.monthOnly) {
+    return new Date(`${e.start}T00:00:00+05:30`).toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "Asia/Kolkata" })
+  }
+  const fmt = (d: string) => new Date(`${d}T00:00:00+05:30`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })
+  return e.end ? `${fmt(e.start)} – ${fmt(e.end)}` : fmt(e.start)
+}
+
+function DateBadge({ iso }: { iso: string }) {
+  const d = new Date(`${iso}T00:00:00+05:30`)
   return (
-    <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${scrolled ? "bg-slate-900/90 backdrop-blur-xl border-b border-white/10 shadow-2xl" : "bg-slate-950/80 backdrop-blur-xl border-b border-white/5"}`}>
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-20 items-center justify-between">
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="relative h-12 w-12 rounded-full overflow-hidden ring-2 ring-orange-400/60 group-hover:ring-orange-400 transition-all duration-300 shadow-lg shadow-orange-500/20">
-              <img src="/logo.svg" alt="JanRakshAI" className="h-full w-full object-cover" />
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xl font-bold text-white tracking-tight">JanRaksh<span className="text-orange-400">AI</span></span>
-              <p className="text-[10px] text-white/50 font-medium uppercase tracking-[0.2em] -mt-0.5">Smart Safety Intelligence</p>
-            </div>
-          </Link>
-          <div className="hidden md:flex items-center gap-1">
-            {navLinks.map((l) => (
-              <Link key={l.href} href={l.href} className="px-4 py-2 text-sm font-medium text-white/70 hover:text-white rounded-lg hover:bg-white/10 transition-all duration-200">{l.label}</Link>
-            ))}
-          </div>
-          <div className="hidden md:flex items-center gap-3">
-            <Link href="/login"><Button variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 border border-white/20 px-5">Sign In</Button></Link>
-            <Link href="/login?demo=true"><Button className="bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white shadow-lg shadow-orange-500/25 px-5 border-0">Get Started</Button></Link>
-          </div>
-        </div>
-      </div>
-    </nav>
+    <span className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl border border-border bg-background text-center shadow-sm">
+      <span className="text-[11px] font-semibold uppercase text-orange-500">{d.toLocaleDateString("en-IN", { month: "short", timeZone: "Asia/Kolkata" })}</span>
+      <span className="text-2xl font-bold leading-none text-foreground">{d.toLocaleDateString("en-IN", { day: "numeric", timeZone: "Asia/Kolkata" })}</span>
+    </span>
   )
 }
 
-/* ─── Data ────────────────────────────────────────────────────────────────── */
-const upcomingEvents = [
-  {
-    id: 1,
-    title: "Smart Policing Summit 2026",
-    date: "March 15, 2026",
-    time: "10:00 AM – 5:00 PM",
-    location: "Bombay Exhibition Centre, Mumbai",
-    category: "Conference",
-    categoryColor: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
-    description: "Annual summit bringing together technology leaders and law enforcement to discuss AI-driven public safety innovations.",
-    attendees: 450,
-    featured: true,
-  },
-  {
-    id: 2,
-    title: "JanRakshAI Platform Demo Day",
-    date: "March 28, 2026",
-    time: "2:00 PM – 4:00 PM",
-    location: "Online (Live Stream)",
-    category: "Demo",
-    categoryColor: "bg-orange-500/20 text-orange-300 border-orange-500/30",
-    description: "Live demonstration of the JanRakshAI platform including the new crowd density AI module and real-time patrol tracking.",
-    attendees: 1200,
-    featured: true,
-  },
-  {
-    id: 3,
-    title: "Community Safety Workshop – Dharavi",
-    date: "April 5, 2026",
-    time: "9:00 AM – 12:00 PM",
-    location: "Dharavi Community Hall, Mumbai",
-    category: "Workshop",
-    categoryColor: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
-    description: "Hands-on workshop educating residents on using JanRakshAI's public reporting features and safety best practices.",
-    attendees: 120,
-    featured: false,
-  },
-  {
-    id: 4,
-    title: "AI in Law Enforcement – Policy Roundtable",
-    date: "April 18, 2026",
-    time: "11:00 AM – 3:00 PM",
-    location: "Maharashtra Police Headquarters, Mumbai",
-    category: "Roundtable",
-    categoryColor: "bg-violet-500/20 text-violet-300 border-violet-500/30",
-    description: "Closed-door policy discussion with senior IPS officers on ethical AI deployment in Indian police forces.",
-    attendees: 60,
-    featured: false,
-  },
-  {
-    id: 5,
-    title: "Hackathon: Crime Analytics Challenge",
-    date: "May 10–11, 2026",
-    time: "All Day",
-    location: "IIT Bombay, Powai",
-    category: "Hackathon",
-    categoryColor: "bg-amber-500/20 text-amber-300 border-amber-500/30",
-    description: "48-hour hackathon for students and developers to build novel solutions using JanRakshAI open APIs and crime datasets.",
-    attendees: 300,
-    featured: false,
-  },
-  {
-    id: 6,
-    title: "Officer Training: Predictive Patrol Tools",
-    date: "May 22, 2026",
-    time: "8:00 AM – 2:00 PM",
-    location: "Mumbai Police Training Academy",
-    category: "Training",
-    categoryColor: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30",
-    description: "Certified training program for on-ground officers on using the patrol dashboard, body-cam integration, and emergency alerts.",
-    attendees: 80,
-    featured: false,
-  },
-]
-
-const pastHighlights = [
-  { title: "National Police Modernisation Conclave 2025", date: "Nov 2025", attendees: 600, icon: Award },
-  { title: "JanRakshAI Beta Launch – Press Briefing", date: "Sep 2025", attendees: 200, icon: Radio },
-  { title: "Data for Safety: A CSC Workshop", date: "Jul 2025", attendees: 95, icon: BarChart3 },
-  { title: "Ethics of Predictive Policing – Academic Panel", date: "Apr 2025", attendees: 140, icon: BookOpen },
-]
-
-/* ─── Page ────────────────────────────────────────────────────────────────── */
 export default function EventsPage() {
-  const featured = upcomingEvents.filter((e) => e.featured)
-  const regular = upcomingEvents.filter((e) => !e.featured)
+  const today = todayIST()
+  const upcoming = EVENTS.filter((e) => (e.end ?? e.start) >= today).sort((a, b) => a.start.localeCompare(b.start))
+  const past = EVENTS.filter((e) => (e.end ?? e.start) < today).sort((a, b) => b.start.localeCompare(a.start))
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <Navbar />
+    <div className="min-h-screen bg-background text-foreground">
+      <SiteHeader />
+      <PageHero
+        icon={CalendarDays}
+        eyebrow="Events and programmes"
+        title={<>Building <Highlight>safer cities</Highlight> together</>}
+        description="Summits, live demos, community workshops and officer training on AI for public safety."
+      />
 
-      {/* Hero */}
-      <section className="pt-40 pb-16 px-4 relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-0 left-1/4 w-[600px] h-[400px] bg-indigo-600/10 rounded-full blur-3xl" />
-          <div className="absolute bottom-0 right-1/4 w-[400px] h-[300px] bg-orange-500/8 rounded-full blur-3xl" />
+      {/* Upcoming */}
+      <section className="px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl">
+          <h2 className="mb-8 text-2xl font-bold tracking-tight sm:text-3xl">Upcoming events</h2>
+          {upcoming.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-border bg-muted/30 px-6 py-14 text-center">
+              <CalendarX2 className="h-10 w-10 text-muted-foreground" />
+              <p className="text-lg font-semibold">No upcoming events announced right now</p>
+              <p className="max-w-md text-sm text-muted-foreground">
+                New dates are published here as they are confirmed. Want a demo or training for your team? Get in touch.
+              </p>
+              <Button asChild className="mt-2 bg-orange-500 text-white hover:bg-orange-600">
+                <Link href="/contact?subject=Event%20or%20training%20request">Request a session <ArrowRight className="ml-2 h-4 w-4" /></Link>
+              </Button>
+            </div>
+          ) : (
+            <div className="grid gap-5 md:grid-cols-2">
+              {upcoming.map((e) => (
+                <article key={e.title} className="flex gap-5 rounded-2xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:shadow-lg">
+                  <DateBadge iso={e.start} />
+                  <div className="min-w-0">
+                    <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">{e.category}</span>
+                    <h3 className="mt-2 text-lg font-semibold">{e.title}</h3>
+                    {e.description && <p className="mt-2 text-sm text-muted-foreground">{e.description}</p>}
+                    <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
+                      <li className="flex items-center gap-2"><CalendarDays className="h-4 w-4" /> {formatDate(e)}</li>
+                      {e.time && <li className="flex items-center gap-2"><Clock className="h-4 w-4" /> {e.time} IST</li>}
+                      {e.location && <li className="flex items-center gap-2"><MapPin className="h-4 w-4" /> {e.location}</li>}
+                    </ul>
+                    <Button asChild size="sm" className="mt-4 bg-orange-500 text-white hover:bg-orange-600">
+                      <Link href={`/contact?subject=${encodeURIComponent(`Registration: ${e.title}`)}`}>Register interest</Link>
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
-        <div className="relative mx-auto max-w-4xl text-center">
-          <div className="inline-flex items-center gap-2 bg-indigo-500/10 border border-indigo-500/20 rounded-full px-4 py-1.5 mb-6">
-            <Calendar className="h-4 w-4 text-indigo-400" />
-            <span className="text-sm text-indigo-300 font-medium">Events & Programs</span>
+      </section>
+
+      {/* Past */}
+      <section className="bg-muted/40 px-4 py-16 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl">
+          <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">Past highlights</h2>
+          <p className="mt-2 text-muted-foreground">Events we organised and took part in.</p>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {past.map((e) => (
+              <article key={e.title} className="flex flex-col rounded-2xl border border-border bg-card p-6">
+                <div className="flex items-center justify-between">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><e.icon className="h-5 w-5" /></span>
+                  <span className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">{e.category}</span>
+                </div>
+                <h3 className="mt-4 font-semibold leading-snug">{e.title}</h3>
+                {e.description && <p className="mt-2 line-clamp-3 text-sm text-muted-foreground">{e.description}</p>}
+                <div className="mt-auto flex flex-wrap gap-x-4 gap-y-1 pt-4 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" /> {formatDate(e)}</span>
+                  {e.location && <span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5" /> {e.location}</span>}
+                  <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" /> {e.attendees.toLocaleString("en-IN")} attendees</span>
+                </div>
+              </article>
+            ))}
           </div>
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight mb-6">
-            Learn, Collaborate &{" "}
-            <span className="bg-gradient-to-r from-orange-400 to-orange-600 bg-clip-text text-transparent">
-              Build Safer Cities
-            </span>
-          </h1>
-          <p className="text-lg text-white/60 max-w-2xl mx-auto leading-relaxed">
-            Join summits, workshops, hackathons, and demos organised around AI-powered public safety. Stay ahead of the curve with JanRakshAI's growing community.
+        </div>
+      </section>
+
+      {/* Host */}
+      <section className="px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-4xl rounded-3xl border border-border bg-gradient-to-br from-orange-500/10 via-card to-primary/10 p-10 text-center">
+          <Handshake className="mx-auto h-10 w-10 text-orange-500" />
+          <h2 className="mt-4 text-3xl font-bold tracking-tight">Want to host or co-organise an event?</h2>
+          <p className="mx-auto mt-4 max-w-xl text-muted-foreground">
+            Partner with JanRakshAI on a safety workshop, officer training or technology demo in your city.
           </p>
-        </div>
-      </section>
-
-      {/* Featured Events */}
-      <section className="py-12 px-4">
-        <div className="mx-auto max-w-7xl">
-          <h2 className="text-2xl font-bold text-white mb-8">Featured Upcoming Events</h2>
-          <div className="grid lg:grid-cols-2 gap-6">
-            {featured.map((event) => (
-              <div key={event.id} className="relative bg-gradient-to-br from-slate-800/60 to-slate-900/80 border border-white/10 rounded-2xl p-6 hover:border-orange-500/30 transition-all duration-300 group overflow-hidden">
-                <div className="absolute top-0 right-0 w-48 h-48 bg-orange-500/5 rounded-full blur-3xl group-hover:bg-orange-500/10 transition-all duration-500" />
-                <div className="relative">
-                  <div className="flex items-start justify-between mb-4">
-                    <span className={`inline-flex items-center text-xs font-semibold px-3 py-1 rounded-full border ${event.categoryColor}`}>
-                      {event.category}
-                    </span>
-                    <span className="text-xs text-white/40 font-medium">{event.attendees}+ attendees</span>
-                  </div>
-                  <h3 className="text-xl font-bold text-white mb-2 group-hover:text-orange-300 transition-colors">{event.title}</h3>
-                  <p className="text-white/60 text-sm mb-5 leading-relaxed">{event.description}</p>
-                  <div className="space-y-2 mb-5">
-                    <div className="flex items-center gap-2 text-sm text-white/50">
-                      <Calendar className="h-4 w-4 text-indigo-400 shrink-0" />
-                      <span>{event.date}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-white/50">
-                      <Clock className="h-4 w-4 text-indigo-400 shrink-0" />
-                      <span>{event.time}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-white/50">
-                      <MapPin className="h-4 w-4 text-orange-400 shrink-0" />
-                      <span>{event.location}</span>
-                    </div>
-                  </div>
-                  <Button className="bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white border-0 group/btn">
-                    Register Now
-                    <ArrowRight className="ml-2 h-4 w-4 group-hover/btn:translate-x-1 transition-transform" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+            <Button asChild size="lg" className="bg-orange-500 text-white hover:bg-orange-600">
+              <Link href="/contact?subject=Partnership%20enquiry">Get in touch <ArrowRight className="ml-2 h-4 w-4" /></Link>
+            </Button>
+            <Button asChild size="lg" variant="outline">
+              <Link href="/request">Request platform access</Link>
+            </Button>
           </div>
         </div>
       </section>
 
-      {/* All Upcoming Events */}
-      <section className="py-10 px-4">
-        <div className="mx-auto max-w-7xl">
-          <h2 className="text-2xl font-bold text-white mb-8">All Upcoming Events</h2>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {regular.map((event) => (
-              <div key={event.id} className="bg-slate-800/40 border border-white/8 rounded-xl p-5 hover:border-white/20 hover:bg-slate-800/60 transition-all duration-300 group flex flex-col">
-                <div className="flex items-center justify-between mb-4">
-                  <span className={`inline-flex text-xs font-semibold px-2.5 py-1 rounded-full border ${event.categoryColor}`}>
-                    {event.category}
-                  </span>
-                  <div className="flex items-center gap-1 text-xs text-white/40">
-                    <Users className="h-3.5 w-3.5" />
-                    <span>{event.attendees}</span>
-                  </div>
-                </div>
-                <h3 className="font-semibold text-white mb-2 group-hover:text-orange-300 transition-colors leading-snug">{event.title}</h3>
-                <p className="text-white/50 text-sm mb-4 flex-1 leading-relaxed">{event.description}</p>
-                <div className="space-y-1.5 text-xs text-white/40">
-                  <div className="flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5 text-indigo-400" />{event.date}</div>
-                  <div className="flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5 text-orange-400" />{event.location}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Past Highlights */}
-      <section className="py-16 px-4 border-t border-white/5">
-        <div className="mx-auto max-w-7xl">
-          <h2 className="text-2xl font-bold text-white mb-2">Past Highlights</h2>
-          <p className="text-white/50 text-sm mb-8">Events we've been proud to organise and participate in.</p>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {pastHighlights.map((item, i) => (
-              <div key={i} className="bg-slate-800/30 border border-white/6 rounded-xl p-4 flex items-start gap-3">
-                <div className="p-2 bg-indigo-500/10 rounded-lg shrink-0">
-                  <item.icon className="h-5 w-5 text-indigo-400" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-white/80 leading-snug">{item.title}</p>
-                  <p className="text-xs text-white/40 mt-1">{item.date} · {item.attendees} attendees</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="py-20 px-4 border-t border-white/5">
-        <div className="mx-auto max-w-2xl text-center">
-          <Shield className="h-12 w-12 text-orange-400 mx-auto mb-6 opacity-80" />
-          <h2 className="text-3xl font-bold text-white mb-4">Want to Host or Co-organise an Event?</h2>
-          <p className="text-white/60 mb-8">Partner with JanRakshAI to run a safety-focused workshop, training program, or technology demo in your city.</p>
-          <div className="flex flex-col sm:flex-row gap-3 justify-center">
-            <Link href="/contact">
-              <Button className="bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white border-0 px-8">
-                Get in Touch <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-            </Link>
-            <Link href="/request">
-              <Button variant="ghost" className="text-white/70 hover:text-white border border-white/20 hover:bg-white/10 px-8">
-                Request Access
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="border-t border-white/5 py-10 px-4">
-        <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-white/40 text-sm">
-            <Shield className="h-4 w-4" />
-            <span>© 2026 JanRakshAI. All rights reserved.</span>
-          </div>
-          <div className="flex items-center gap-6 text-sm text-white/40">
-            {["/about", "/contact", "/events", "/request"].map((href) => (
-              <Link key={href} href={href} className="hover:text-white/70 transition-colors capitalize">{href.replace("/", "")}</Link>
-            ))}
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   )
 }

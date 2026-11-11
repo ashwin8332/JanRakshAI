@@ -6,6 +6,7 @@ import { Toaster } from "sonner"
 import { ThemeProvider } from "@/components/theme-provider"
 import PWARegister from "@/components/pwa-register"
 import AssistantWidget from "@/components/assistant-widget"
+import InstallPrompt from "@/components/install-prompt"
 import "./globals.css"
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" })
@@ -50,6 +51,7 @@ export default function RootLayout({
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
           <AssistantWidget />
+          <InstallPrompt />
           <Toaster richColors closeButton position="top-right" theme="system" />
         </ThemeProvider>
         <PWARegister />

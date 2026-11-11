@@ -3,509 +3,341 @@
 import React, { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
-  Shield,
-  MapPin,
-  Users,
-  Bell,
-  BarChart3,
-  Radio,
-  ArrowRight,
-  CheckCircle2,
-  Menu,
-  X,
-  ChevronDown,
-  Eye,
-  Zap,
-  Globe,
-  TrendingUp,
+  ArrowRight, BarChart3, Bell, Bot, BrainCircuit, CheckCircle2, ChevronDown, Database, Download, FileText,
+  Languages, MapPin, Mic, Radio, Route, Shield, ShieldCheck, Siren, Smartphone, Sparkles, Users,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import SiteHeader from "@/components/site/site-header"
+import SiteFooter from "@/components/site/site-footer"
+import { usePWAInstall } from "@/lib/use-pwa-install"
 
-// ─── Navbar ────────────────────────────────────────────────────────────────────
-function Navbar() {
-  const [scrolled, setScrolled] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
+const FACTS = [
+  { value: "49,333", label: "historical incidents analysed" },
+  { value: "30", label: "city zones forecast hourly" },
+  { value: "13", label: "Indian languages in the assistant" },
+  { value: "24/7", label: "AI risk forecasts" },
+]
 
+const FEATURES = [
+  { icon: BarChart3, title: "Hotspot analysis", desc: "Heatmaps of historical incidents and live zone risk show where attention is needed most.", tone: "text-red-500 bg-red-500/10" },
+  { icon: BrainCircuit, title: "AI risk forecasts", desc: "An XGBoost model forecasts risk for every zone in 2-hour slots, including weekday and holiday effects.", tone: "text-violet-500 bg-violet-500/10" },
+  { icon: Route, title: "Patrol planning", desc: "Generates optimised patrols for the riskiest zones and time slots, and can auto-assign officers.", tone: "text-primary bg-primary/10" },
+  { icon: Siren, title: "Field app with SOS", desc: "Officers check in at checkpoints, share GPS location and raise an emergency alert in one tap.", tone: "text-orange-500 bg-orange-500/10" },
+  { icon: FileText, title: "FIRs and complaints", desc: "File FIRs from the field with GPS, track investigations and resolve citizen complaints.", tone: "text-emerald-500 bg-emerald-500/10" },
+  { icon: Bot, title: "Multilingual assistant", desc: "Ask questions by text or voice in 13 Indian languages. Built in, no third-party service.", tone: "text-sky-500 bg-sky-500/10" },
+]
+
+const STEPS = [
+  { icon: Database, title: "Collect", desc: "Historical incidents, zone attributes such as lighting, CCTV and crowd levels, plus the calendar." },
+  { icon: BrainCircuit, title: "Predict", desc: "The model scores expected severity and volume for each zone and hour of the day." },
+  { icon: Bell, title: "Alert and plan", desc: "Command centres get risk levels, alerts and ready-made patrol plans." },
+  { icon: ShieldCheck, title: "Respond", desc: "Patrol units follow optimised routes, check in, file FIRs and request backup." },
+]
+
+const LANGS = ["English", "हिन्दी", "বাংলা", "मराठी", "తెలుగు", "தமிழ்", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "ਪੰਜਾਬੀ", "ଓଡ଼ିଆ", "اردو", "অসমীয়া"]
+
+function useReducedData() {
+  const [reduced, setReduced] = useState(false)
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40)
-    window.addEventListener("scroll", onScroll)
-    return () => window.removeEventListener("scroll", onScroll)
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData
+    setReduced(!!motion || !!saveData)
   }, [])
-
-  const navLinks = [
-    { href: "/about", label: "About" },
-    { href: "/contact", label: "Contact" },
-    { href: "/events", label: "Events" },
-    { href: "/request", label: "Request" },
-  ]
-
-  return (
-    <nav
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${
-        scrolled
-          ? "bg-slate-900/90 backdrop-blur-xl border-b border-white/10 shadow-2xl"
-          : "bg-transparent"
-      }`}
-    >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-20 items-center justify-between">
-          {/* Logo */}
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="relative h-12 w-12 rounded-full overflow-hidden ring-2 ring-orange-400/60 group-hover:ring-orange-400 transition-all duration-300 shadow-lg shadow-orange-500/20">
-              <img src="/logo.svg" alt="JanRakshAI" className="h-full w-full object-cover" />
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xl font-bold text-white tracking-tight">
-                JanRaksh<span className="text-orange-400">AI</span>
-              </span>
-              <p className="text-[10px] text-white/50 font-medium uppercase tracking-[0.2em] -mt-0.5">
-                Smart Safety Intelligence
-              </p>
-            </div>
-          </Link>
-
-          {/* Desktop Nav */}
-          <div className="hidden md:flex items-center gap-1">
-            {navLinks.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className="px-4 py-2 text-sm font-medium text-white/70 hover:text-white rounded-lg hover:bg-white/10 transition-all duration-200"
-              >
-                {link.label}
-              </Link>
-            ))}
-          </div>
-
-          {/* Auth Buttons */}
-          <div className="hidden md:flex items-center gap-3">
-            <Link href="/login">
-              <Button
-                variant="ghost"
-                className="text-white/80 hover:text-white hover:bg-white/10 border border-white/20 px-5"
-              >
-                Sign In
-              </Button>
-            </Link>
-            <Link href="/login?demo=true">
-              <Button className="bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white shadow-lg shadow-orange-500/25 px-5 border-0">
-                Get Started
-              </Button>
-            </Link>
-          </div>
-
-          {/* Mobile Toggle */}
-          <button
-            onClick={() => setMobileOpen(!mobileOpen)}
-            className="md:hidden p-2 text-white/80 hover:text-white"
-          >
-            {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile Menu */}
-      {mobileOpen && (
-        <div className="md:hidden bg-slate-900/95 backdrop-blur-xl border-t border-white/10">
-          <div className="px-4 py-6 space-y-1">
-            {navLinks.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                onClick={() => setMobileOpen(false)}
-                className="block px-4 py-3 text-sm font-medium text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-all"
-              >
-                {link.label}
-              </Link>
-            ))}
-            <div className="pt-4 border-t border-white/10 flex gap-3">
-              <Link href="/login" className="flex-1">
-                <Button variant="outline" className="w-full border-white/20 text-white hover:bg-white/10">
-                  Sign In
-                </Button>
-              </Link>
-              <Link href="/login?demo=true" className="flex-1">
-                <Button className="w-full bg-orange-500 hover:bg-orange-600 text-white">
-                  Get Started
-                </Button>
-              </Link>
-            </div>
-          </div>
-        </div>
-      )}
-    </nav>
-  )
+  return reduced
 }
 
-// ─── Landing Page ──────────────────────────────────────────────────────────────
-export default function LandingPage() {
-  const videoRef = useRef<HTMLVideoElement>(null)
-
-  return (
-    <div className="min-h-screen bg-slate-950">
-      <Navbar />
-
-      {/* ── Hero Section with Video Background ─────────────────────────── */}
-      <section className="relative w-full h-screen overflow-hidden">
-        {/* Video Background */}
-        <video
-          ref={videoRef}
-          autoPlay
-          muted
-          loop
-          playsInline
-          className="absolute inset-0 w-full h-full object-cover"
-          poster="/placeholder.jpg"
-        >
-          <source src="/JanRakshakAI.mp4" type="video/mp4" />
-        </video>
-
-        {/* Gradient Overlays */}
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-900/50 to-slate-950/90" />
-        <div className="absolute inset-0 bg-gradient-to-r from-indigo-950/30 via-transparent to-indigo-950/30" />
-
-        {/* Hero Content */}
-        <div className="relative z-10 w-full h-full flex flex-col items-center justify-center px-6">
-          {/* Logo Badge */}
-          <div className="mb-8 flex items-center gap-2 px-4 py-2 rounded-full border border-white/20 bg-white/5 backdrop-blur-sm">
-            <div className="h-5 w-5 rounded-full overflow-hidden">
-              <img src="/logo.svg" alt="" className="h-full w-full object-cover" />
-            </div>
-            <span className="text-sm font-medium text-white/80 tracking-wider uppercase">
-              AI-Powered Crowd & Crime Intelligence
-            </span>
-          </div>
-
-          <div className="text-center space-y-6 max-w-4xl">
-            <h1 className="text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-bold text-white tracking-tighter leading-none">
-              JanRaksh<span className="bg-gradient-to-r from-orange-400 to-orange-500 bg-clip-text text-transparent">AI</span>
-            </h1>
-
-            <p
-              className="text-xl md:text-2xl text-white/70 tracking-wider font-light max-w-2xl mx-auto"
-              style={{ letterSpacing: "0.08em" }}
-            >
-              Predict. Prevent. Protect.
-            </p>
-
-            <p className="text-base text-white/50 max-w-xl mx-auto leading-relaxed">
-              India&apos;s Smart Safety &amp; Crowd Intelligence platform — leveraging AI to predict crime hotspots,
-              optimize patrols, and keep communities safer.
-            </p>
-          </div>
-
-          {/* CTA Buttons */}
-          <div className="flex gap-4 justify-center flex-wrap mt-12">
-            <Link href="/login">
-              <Button className="px-8 py-3 text-base bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-semibold shadow-xl shadow-orange-500/30 border-0 rounded-xl h-12 transition-all duration-300 hover:scale-105">
-                Access Command Center
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-            </Link>
-            <Button
-              onClick={() =>
-                document.getElementById("features")?.scrollIntoView({ behavior: "smooth" })
-              }
-              variant="outline"
-              className="px-8 py-3 text-base border-2 border-white/30 text-white hover:bg-white/10 font-medium bg-transparent rounded-xl h-12 transition-all duration-300"
-            >
-              Explore Features
-              <ChevronDown className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
-
-          {/* Scroll indicator */}
-          <div className="absolute bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 animate-bounce">
-            <div className="w-6 h-10 rounded-full border-2 border-white/30 flex justify-center pt-2">
-              <div className="w-1.5 h-3 rounded-full bg-white/60" />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Stats Bar ──────────────────────────────────────────────────── */}
-      <section className="relative bg-slate-900 border-y border-white/10">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              { value: "35%", label: "Crime Reduction", icon: TrendingUp },
-              { value: "2.5x", label: "Faster Response", icon: Zap },
-              { value: "98%", label: "Area Coverage", icon: Globe },
-              { value: "24/7", label: "Active Monitoring", icon: Eye },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="flex items-center gap-4 p-4 rounded-xl bg-white/5 border border-white/10 hover:border-orange-400/30 transition-all duration-300 group"
-              >
-                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-orange-500/10 text-orange-400 group-hover:bg-orange-500/20 transition-colors">
-                  <stat.icon className="h-6 w-6" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-white">{stat.value}</div>
-                  <div className="text-sm text-white/50">{stat.label}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Features Section ───────────────────────────────────────────── */}
-      <section
-        id="features"
-        className="relative bg-gradient-to-b from-slate-950 to-slate-900 py-24 overflow-hidden"
-      >
-        {/* Decorative BG */}
-        <div className="absolute inset-0 opacity-30">
-          <div className="absolute top-20 left-1/4 w-96 h-96 bg-indigo-600 rounded-full blur-[120px]" />
-          <div className="absolute bottom-20 right-1/4 w-96 h-96 bg-orange-600 rounded-full blur-[120px]" />
-        </div>
-
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-2xl text-center mb-16">
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-indigo-400/30 bg-indigo-500/10 mb-4">
-              <span className="h-2 w-2 rounded-full bg-indigo-400 animate-pulse" />
-              <span className="text-sm font-medium text-indigo-300">Core Capabilities</span>
-            </div>
-            <h2 className="text-4xl sm:text-5xl font-bold text-white tracking-tight mt-4">
-              Advanced Analysis Tools
-            </h2>
-            <p className="mt-4 text-lg text-white/60">
-              Intelligent crime prediction and prevention powered by real-time data
-            </p>
-          </div>
-
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            <FeatureCard
-              icon={<BarChart3 className="h-6 w-6" />}
-              title="Hotspot Analysis"
-              description="AI-driven crime prediction identifies high-risk zones before incidents occur"
-            />
-            <FeatureCard
-              icon={<MapPin className="h-6 w-6" />}
-              title="Patrol Optimization"
-              description="Smart route planning ensures maximum coverage with available resources"
-            />
-            <FeatureCard
-              icon={<Users className="h-6 w-6" />}
-              title="Officer Management"
-              description="Real-time tracking of personnel status, assignments, and availability"
-            />
-            <FeatureCard
-              icon={<Radio className="h-6 w-6" />}
-              title="Live Monitoring"
-              description="Bodycam integration and patrol tracking for situational awareness"
-            />
-            <FeatureCard
-              icon={<Bell className="h-6 w-6" />}
-              title="Alert System"
-              description="Instant notifications for emergencies, backup requests, and critical updates"
-            />
-            <FeatureCard
-              icon={<Shield className="h-6 w-6" />}
-              title="FIR Management"
-              description="Streamlined incident reporting from field to database with GPS tagging"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* ── Role Section ───────────────────────────────────────────────── */}
-      <section className="relative bg-slate-900 py-24 border-t border-white/10">
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="mx-auto max-w-2xl text-center mb-16">
-            <h2 className="text-4xl sm:text-5xl font-bold text-white tracking-tight">
-              Role-Based Access
-            </h2>
-            <p className="mt-4 text-lg text-white/60">
-              Tailored interfaces for different operational needs
-            </p>
-          </div>
-          <div className="grid gap-8 lg:grid-cols-2">
-            <RoleCard
-              title="Admin / Command Center"
-              description="Full system access for decision makers and operations controllers"
-              features={[
-                "City-wide crime analytics",
-                "FIR and hotspot management",
-                "Patrol deployment control",
-                "Officer assignment",
-                "Live monitoring dashboard",
-              ]}
-              accent="indigo"
-            />
-            <RoleCard
-              title="Police Leader / Patrol"
-              description="Streamlined mobile interface for field operations"
-              features={[
-                "Assigned patrol routes",
-                "Real-time risk alerts",
-                "Field FIR submission",
-                "Bodycam control",
-                "Emergency backup requests",
-              ]}
-              accent="orange"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* ── CTA Section ──────────────────────────────────────────────── */}
-      <section className="relative bg-gradient-to-r from-indigo-950 via-slate-950 to-indigo-950 py-20 border-t border-white/10">
-        <div className="absolute inset-0 opacity-20">
-          <div className="absolute inset-0 bg-gradient-to-r from-orange-600/20 via-transparent to-indigo-600/20" />
-        </div>
-        <div className="relative mx-auto max-w-4xl px-4 text-center">
-          <h2 className="text-3xl sm:text-4xl font-bold text-white mb-4">
-            Ready to Transform Public Safety?
-          </h2>
-          <p className="text-lg text-white/60 mb-8 max-w-2xl mx-auto">
-            Join the growing network of smart cities using AI-powered intelligence to protect their communities.
-          </p>
-          <div className="flex gap-4 justify-center flex-wrap">
-            <Link href="/login">
-              <Button className="px-8 py-3 h-12 text-base bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-semibold shadow-xl shadow-orange-500/30 border-0 rounded-xl">
-                Get Started Today
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-            </Link>
-            <Link href="/contact">
-              <Button variant="outline" className="px-8 py-3 h-12 text-base border-white/30 text-white hover:bg-white/10 rounded-xl">
-                Contact Us
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Footer ─────────────────────────────────────────────────────── */}
-      <footer className="relative bg-slate-950 border-t border-white/10 py-12">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid gap-8 md:grid-cols-4">
-            {/* Brand */}
-            <div className="md:col-span-1">
-              <Link href="/" className="flex items-center gap-3 mb-4">
-                <div className="h-10 w-10 rounded-full overflow-hidden ring-2 ring-orange-400/40">
-                  <img src="/logo.svg" alt="JanRakshAI" className="h-full w-full object-cover" />
-                </div>
-                <span className="text-lg font-bold text-white">
-                  JanRaksh<span className="text-orange-400">AI</span>
-                </span>
-              </Link>
-              <p className="text-sm text-white/40 leading-relaxed">
-                India&apos;s Smart Safety &amp; Crowd Intelligence Platform
-              </p>
-            </div>
-
-            {/* Platform */}
-            <div>
-              <h4 className="text-sm font-semibold text-white/80 uppercase tracking-wider mb-4">Platform</h4>
-              <ul className="space-y-2">
-                {["Hotspot Analysis", "Patrol Optimization", "FIR Management", "Live Monitoring"].map((item) => (
-                  <li key={item}>
-                    <span className="text-sm text-white/40 hover:text-white/70 transition-colors cursor-default">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Company */}
-            <div>
-              <h4 className="text-sm font-semibold text-white/80 uppercase tracking-wider mb-4">Company</h4>
-              <ul className="space-y-2">
-                {[
-                  { label: "About", href: "/about" },
-                  { label: "Events", href: "/events" },
-                  { label: "Contact", href: "/contact" },
-                  { label: "Request Access", href: "/request" },
-                ].map((item) => (
-                  <li key={item.href}>
-                    <Link href={item.href} className="text-sm text-white/40 hover:text-white/70 transition-colors">
-                      {item.label}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* Legal */}
-            <div>
-              <h4 className="text-sm font-semibold text-white/80 uppercase tracking-wider mb-4">Legal</h4>
-              <ul className="space-y-2">
-                {["Privacy Policy", "Terms of Service", "Security", "Compliance"].map((item) => (
-                  <li key={item}>
-                    <span className="text-sm text-white/40 hover:text-white/70 transition-colors cursor-default">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          <div className="mt-12 pt-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <p className="text-sm text-white/30">
-              &copy; {new Date().getFullYear()} JanRakshAI. All rights reserved.
-            </p>
-            <p className="text-sm text-white/30">
-              Intelligent Crime Prevention Platform
-            </p>
-          </div>
-        </div>
-      </footer>
-    </div>
-  )
-}
-
-// ─── Components ────────────────────────────────────────────────────────────────
-
-function FeatureCard({
-  icon,
-  title,
-  description,
-}: {
-  icon: React.ReactNode
-  title: string
-  description: string
-}) {
-  return (
-    <div className="group relative rounded-2xl border border-white/10 bg-white/5 backdrop-blur-sm p-6 transition-all duration-300 hover:border-indigo-400/40 hover:bg-white/10 hover:shadow-xl hover:shadow-indigo-500/10 hover:-translate-y-1">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-400 group-hover:bg-indigo-500/20 group-hover:text-indigo-300 transition-colors">
-        {icon}
-      </div>
-      <h3 className="mt-4 font-semibold text-white">{title}</h3>
-      <p className="mt-2 text-sm text-white/50 leading-relaxed">{description}</p>
-    </div>
-  )
-}
-
-function RoleCard({
-  title,
-  description,
-  features,
-  accent,
-}: {
-  title: string
-  description: string
-  features: string[]
-  accent: "indigo" | "orange"
-}) {
-  const checkColor = accent === "indigo" ? "text-indigo-400" : "text-orange-400"
-  const borderHover = accent === "indigo" ? "hover:border-indigo-400/40" : "hover:border-orange-400/40"
-  const gradient = accent === "indigo" ? "from-indigo-500/20 to-indigo-900/20" : "from-orange-500/20 to-orange-900/20"
-
+function Reveal({ children, className = "", delay = 0 }: { children: React.ReactNode; className?: string; delay?: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setShown(true)
+      return
+    }
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) {
+        setShown(true)
+        io.disconnect()
+      }
+    }, { rootMargin: "0px 0px -10% 0px" })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
   return (
     <div
-      className={`relative rounded-2xl border border-white/10 bg-gradient-to-br ${gradient} p-8 transition-all duration-300 ${borderHover} hover:shadow-xl hover:-translate-y-1`}
+      ref={ref}
+      style={{ transitionDelay: `${delay}ms` }}
+      className={`transition-all duration-700 motion-reduce:transition-none ${shown ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"} ${className}`}
     >
-      <h3 className="text-xl font-semibold text-white">{title}</h3>
-      <p className="mt-2 text-sm text-white/50">{description}</p>
-      <ul className="mt-6 space-y-3">
-        {features.map((feature, i) => (
-          <li key={i} className="flex items-center gap-3 text-sm text-white/70">
-            <CheckCircle2 className={`h-5 w-5 ${checkColor} shrink-0`} />
-            {feature}
-          </li>
-        ))}
-      </ul>
+      {children}
+    </div>
+  )
+}
+
+function SectionTitle({ eyebrow, title, desc }: { eyebrow: string; title: React.ReactNode; desc?: string }) {
+  return (
+    <div className="mx-auto mb-12 max-w-2xl text-center">
+      <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-primary">
+        <Sparkles className="h-3.5 w-3.5" /> {eyebrow}
+      </p>
+      <h2 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">{title}</h2>
+      {desc && <p className="mt-4 text-base text-muted-foreground sm:text-lg">{desc}</p>}
+    </div>
+  )
+}
+
+export default function LandingPage() {
+  const reducedData = useReducedData()
+  const { canPrompt, showIOSInstructions, installed, install } = usePWAInstall()
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      <SiteHeader overlay />
+
+      {/* Hero */}
+      <section className="relative isolate flex min-h-[92svh] items-center overflow-hidden bg-slate-950 pt-20">
+        {reducedData ? (
+          <img src="/media/hero-poster.jpg" alt="" className="absolute inset-0 -z-20 h-full w-full object-cover" />
+        ) : (
+          <video
+            className="absolute inset-0 -z-20 h-full w-full object-cover"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            poster="/media/hero-poster.jpg"
+            aria-hidden="true"
+          >
+            <source src="/media/hero-720p.mp4" type="video/mp4" />
+          </video>
+        )}
+        <div className="absolute inset-0 -z-10 bg-gradient-to-b from-slate-950/80 via-slate-950/70 to-slate-950/95" />
+        <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_left,rgba(249,115,22,0.25),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(99,102,241,0.3),transparent_55%)]" />
+
+        <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+          <div className="max-w-3xl">
+            <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-1.5 text-xs font-medium text-white/90 backdrop-blur sm:text-sm">
+              <Shield className="h-4 w-4 text-orange-400" /> AI-powered crowd and crime intelligence for India
+            </p>
+            <h1 className="text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-6xl lg:text-7xl">
+              Predict. Prevent.
+              <span className="block bg-gradient-to-r from-orange-400 via-amber-300 to-orange-500 bg-clip-text text-transparent">Protect.</span>
+            </h1>
+            <p className="mt-6 max-w-2xl text-lg leading-relaxed text-white/75 sm:text-xl">
+              JanRakshAI forecasts crime hotspots, plans patrols and keeps command centres and field officers in sync, in the language they prefer.
+            </p>
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <Button asChild size="lg" className="h-12 bg-orange-500 px-7 text-base text-white shadow-xl shadow-orange-500/30 hover:bg-orange-600">
+                <Link href="/login">Try the live demo <ArrowRight className="ml-2 h-5 w-5" /></Link>
+              </Button>
+              <Button
+                size="lg"
+                variant="outline"
+                className="h-12 border-white/30 bg-white/5 px-7 text-base text-white backdrop-blur hover:bg-white/15 hover:text-white"
+                onClick={() => document.getElementById("features")?.scrollIntoView({ behavior: "smooth" })}
+              >
+                Explore features <ChevronDown className="ml-2 h-5 w-5" />
+              </Button>
+            </div>
+            <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/70">
+              {["No API keys needed", "Works on any phone", "13 Indian languages"].map((t) => (
+                <li key={t} className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> {t}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* Facts */}
+      <section className="relative z-10 -mt-12 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border shadow-xl lg:grid-cols-4">
+          {FACTS.map((f) => (
+            <div key={f.label} className="bg-card px-5 py-6 text-center">
+              <p className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">{f.value}</p>
+              <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{f.label}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Features */}
+      <section id="features" className="scroll-mt-20 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
+        <div className="mx-auto max-w-7xl">
+          <SectionTitle
+            eyebrow="Core capabilities"
+            title={<>Everything a modern police team needs</>}
+            desc="From the command centre to the beat, one platform for prediction, planning and response."
+          />
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((f, i) => (
+              <Reveal key={f.title} delay={i * 60}>
+                <div className="group h-full rounded-2xl border border-border bg-card p-6 shadow-sm transition-all hover:-translate-y-1 hover:border-primary/30 hover:shadow-lg">
+                  <span className={`flex h-12 w-12 items-center justify-center rounded-xl ${f.tone}`}>
+                    <f.icon className="h-6 w-6" />
+                  </span>
+                  <h3 className="mt-5 text-lg font-semibold text-foreground">{f.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{f.desc}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* How it works */}
+      <section id="how-it-works" className="scroll-mt-20 bg-muted/40 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
+        <div className="mx-auto max-w-7xl">
+          <SectionTitle eyebrow="How it works" title="From data to the doorstep in four steps" />
+          <ol className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+            {STEPS.map((s, i) => (
+              <Reveal key={s.title} delay={i * 80}>
+                <li className="relative h-full rounded-2xl border border-border bg-card p-6">
+                  <span className="absolute right-5 top-5 text-5xl font-black text-muted-foreground/10">{i + 1}</span>
+                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/25">
+                    <s.icon className="h-5 w-5" />
+                  </span>
+                  <h3 className="mt-5 text-lg font-semibold text-foreground">{s.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{s.desc}</p>
+                </li>
+              </Reveal>
+            ))}
+          </ol>
+        </div>
+      </section>
+
+      {/* Roles */}
+      <section className="px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
+        <div className="mx-auto max-w-7xl">
+          <SectionTitle eyebrow="Built for two teams" title="Command centre and patrol unit, connected" />
+          <div className="grid gap-6 lg:grid-cols-2">
+            {[
+              {
+                icon: Radio, title: "Command centre", tone: "from-primary/15", accent: "text-primary",
+                desc: "City-wide picture for decision makers and operations controllers.",
+                items: ["Live risk dashboard and crime heatmap", "AI patrol generation and officer assignment", "FIR, complaint and alert management", "Officer accounts, roles and access"],
+              },
+              {
+                icon: Smartphone, title: "Patrol unit", tone: "from-orange-500/15", accent: "text-orange-500",
+                desc: "A mobile-first app for officers in the field.",
+                items: ["Your patrol, route and checkpoints", "AI risk outlook for the next 6 hours", "Field FIR filing with GPS", "One-tap SOS and alerts"],
+              },
+            ].map((r) => (
+              <Reveal key={r.title}>
+                <div className={`h-full rounded-3xl border border-border bg-gradient-to-br ${r.tone} to-card p-8`}>
+                  <span className={`flex h-12 w-12 items-center justify-center rounded-xl bg-card shadow ${r.accent}`}>
+                    <r.icon className="h-6 w-6" />
+                  </span>
+                  <h3 className="mt-5 text-2xl font-bold text-foreground">{r.title}</h3>
+                  <p className="mt-2 text-muted-foreground">{r.desc}</p>
+                  <ul className="mt-6 space-y-3">
+                    {r.items.map((it) => (
+                      <li key={it} className="flex items-start gap-3 text-sm text-foreground">
+                        <CheckCircle2 className={`mt-0.5 h-5 w-5 shrink-0 ${r.accent}`} /> {it}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Assistant */}
+      <section className="bg-muted/40 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
+        <div className="mx-auto grid max-w-7xl items-center gap-12 lg:grid-cols-2">
+          <Reveal>
+            <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-sky-500/20 bg-sky-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+              <Languages className="h-3.5 w-3.5" /> Speaks India&apos;s languages
+            </p>
+            <h2 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">An assistant every officer and citizen can use</h2>
+            <p className="mt-4 text-lg text-muted-foreground">
+              Type or speak in your own language. Citizens get emergency numbers, safety tips and how to report a crime.
+              Officers also get live answers about risky zones, alerts and their patrol.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-2">
+              {LANGS.map((l) => (
+                <span key={l} dir="auto" className="rounded-full border border-border bg-card px-3 py-1 text-sm text-foreground">{l}</span>
+              ))}
+            </div>
+            <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
+              <Mic className="h-4 w-4 text-primary" /> Voice input and read-aloud on supported devices. Open it with the button at the bottom right.
+            </p>
+          </Reveal>
+          <Reveal delay={100}>
+            <div className="mx-auto w-full max-w-md rounded-3xl border border-border bg-card p-5 shadow-2xl">
+              <div className="flex items-center gap-3 border-b border-border pb-4">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary"><Bot className="h-5 w-5" /></span>
+                <div>
+                  <p className="text-sm font-semibold text-foreground">JanRakshAI Assistant</p>
+                  <p className="text-xs text-muted-foreground">हिन्दी · emergency 112</p>
+                </div>
+              </div>
+              <div className="space-y-3 py-4 text-sm">
+                <p className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2.5 text-primary-foreground">मुझे आपातकालीन नंबर चाहिए</p>
+                <div className="w-fit max-w-[90%] rounded-2xl rounded-bl-sm bg-muted px-3.5 py-2.5 text-foreground">
+                  <p className="font-medium">आपातकालीन हेल्पलाइन (पूरे भारत में):</p>
+                  <p>112 – आपातकाल (पुलिस, अग्निशमन, एम्बुलेंस)</p>
+                  <p>1091 – महिला हेल्पलाइन</p>
+                  <p>1930 – साइबर अपराध</p>
+                </div>
+              </div>
+            </div>
+          </Reveal>
+        </div>
+      </section>
+
+      {/* Install */}
+      <section className="px-4 py-20 sm:px-6 sm:py-24 lg:px-8">
+        <Reveal>
+          <div className="mx-auto flex max-w-5xl flex-col items-center gap-8 rounded-3xl border border-border bg-gradient-to-br from-primary/10 via-card to-orange-500/10 p-8 text-center sm:p-12 md:flex-row md:text-left">
+            <img src="/icons/icon-512.png" alt="" className="h-24 w-24 rounded-3xl shadow-xl" />
+            <div className="flex-1">
+              <h2 className="text-2xl font-bold text-foreground sm:text-3xl">Install it like an app</h2>
+              <p className="mt-2 text-muted-foreground">
+                Add JanRakshAI to your phone, tablet or desktop. It opens full screen from your home screen, with no app store needed.
+              </p>
+            </div>
+            {installed ? (
+              <p className="flex items-center gap-2 font-medium text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-5 w-5" /> Installed</p>
+            ) : canPrompt ? (
+              <Button size="lg" className="bg-orange-500 text-white hover:bg-orange-600" onClick={() => install()}>
+                <Download className="mr-2 h-5 w-5" /> Install app
+              </Button>
+            ) : (
+              <p className="max-w-xs text-sm text-muted-foreground">
+                {showIOSInstructions
+                  ? "In Safari, tap Share, then Add to Home Screen."
+                  : "Use your browser menu and choose Install app or Add to Home screen."}
+              </p>
+            )}
+          </div>
+        </Reveal>
+      </section>
+
+      {/* Final CTA */}
+      <section className="relative isolate overflow-hidden bg-slate-950 px-4 py-20 sm:px-6 lg:px-8">
+        <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.35),transparent_60%)]" />
+        <div className="mx-auto max-w-3xl text-center">
+          <MapPin className="mx-auto h-10 w-10 text-orange-400" />
+          <h2 className="mt-4 text-3xl font-bold text-white sm:text-4xl">See it in action in under a minute</h2>
+          <p className="mt-4 text-lg text-white/70">
+            Sign in with a one-click demo account as a command centre administrator or a patrol officer.
+          </p>
+          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+            <Button asChild size="lg" className="h-12 bg-orange-500 px-7 text-white hover:bg-orange-600">
+              <Link href="/login">Open the demo <ArrowRight className="ml-2 h-5 w-5" /></Link>
+            </Button>
+            <Button asChild size="lg" variant="outline" className="h-12 border-white/30 bg-transparent px-7 text-white hover:bg-white/10 hover:text-white">
+              <Link href="/request"><Users className="mr-2 h-5 w-5" /> Request access</Link>
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <SiteFooter />
     </div>
   )
 }

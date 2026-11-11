@@ -1,264 +1,168 @@
-"use client"
-
-import React from "react"
 import Link from "next/link"
-import {
-  Shield,
-  Users,
-  MapPin,
-  BarChart3,
-  Eye,
-  Globe,
-  Zap,
-  TrendingUp,
-  ArrowRight,
-  CheckCircle2,
-} from "lucide-react"
+import type { Metadata } from "next"
+import { ArrowRight, BarChart3, BrainCircuit, Eye, Globe, Languages, Lock, Shield, Users, Zap } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import SiteHeader from "@/components/site/site-header"
+import SiteFooter from "@/components/site/site-footer"
+import PageHero, { Highlight } from "@/components/site/page-hero"
 
-/* ─── Shared Navbar (same as landing page) ─────────────────────────────────── */
-function Navbar() {
-  const [scrolled, setScrolled] = React.useState(false)
-  React.useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 40)
-    window.addEventListener("scroll", onScroll)
-    return () => window.removeEventListener("scroll", onScroll)
-  }, [])
-  const navLinks = [
-    { href: "/about", label: "About" },
-    { href: "/contact", label: "Contact" },
-    { href: "/events", label: "Events" },
-    { href: "/request", label: "Request" },
-  ]
-  return (
-    <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${scrolled ? "bg-slate-900/90 backdrop-blur-xl border-b border-white/10 shadow-2xl" : "bg-slate-950/80 backdrop-blur-xl border-b border-white/5"}`}>
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-20 items-center justify-between">
-          <Link href="/" className="flex items-center gap-3 group">
-            <div className="relative h-12 w-12 rounded-full overflow-hidden ring-2 ring-orange-400/60 group-hover:ring-orange-400 transition-all duration-300 shadow-lg shadow-orange-500/20">
-              <img src="/logo.svg" alt="JanRakshAI" className="h-full w-full object-cover" />
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xl font-bold text-white tracking-tight">JanRaksh<span className="text-orange-400">AI</span></span>
-              <p className="text-[10px] text-white/50 font-medium uppercase tracking-[0.2em] -mt-0.5">Smart Safety Intelligence</p>
-            </div>
-          </Link>
-          <div className="hidden md:flex items-center gap-1">
-            {navLinks.map((l) => (
-              <Link key={l.href} href={l.href} className="px-4 py-2 text-sm font-medium text-white/70 hover:text-white rounded-lg hover:bg-white/10 transition-all duration-200">{l.label}</Link>
-            ))}
-          </div>
-          <div className="hidden md:flex items-center gap-3">
-            <Link href="/login"><Button variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 border border-white/20 px-5">Sign In</Button></Link>
-            <Link href="/login?demo=true"><Button className="bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white shadow-lg shadow-orange-500/25 px-5 border-0">Get Started</Button></Link>
-          </div>
-        </div>
-      </div>
-    </nav>
-  )
+export const metadata: Metadata = {
+  title: "About",
+  description: "JanRakshAI is an AI-powered predictive policing and public-safety platform built for Indian cities.",
 }
 
-/* ─── Footer ───────────────────────────────────────────────────────────────── */
-function Footer() {
-  return (
-    <footer className="border-t border-white/10 bg-slate-950 py-12 text-center text-white/50 text-sm">
-      <p>&copy; {new Date().getFullYear()} JanRakshAI. All rights reserved.</p>
-    </footer>
-  )
-}
+const FACTS = [
+  { num: "30", label: "City zones monitored" },
+  { num: "49K+", label: "Incidents in the training data" },
+  { num: "13", label: "Languages in the assistant" },
+  { num: "24/7", label: "Hourly AI forecasts" },
+]
 
-/* ─── Team member card ─────────────────────────────────────────────────────── */
-function TeamCard({ name, role, desc }: { name: string; role: string; desc: string }) {
-  return (
-    <div className="group bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/10 rounded-2xl p-6 hover:border-indigo-400/30 transition-all duration-300">
-      <div className="w-14 h-14 rounded-full bg-gradient-to-br from-indigo-500 to-orange-500 flex items-center justify-center text-white text-xl font-bold mb-4">
-        {name.charAt(0)}
-      </div>
-      <h3 className="text-lg font-semibold text-white mb-1">{name}</h3>
-      <p className="text-sm text-orange-400 font-medium mb-3">{role}</p>
-      <p className="text-sm text-white/60 leading-relaxed">{desc}</p>
-    </div>
-  )
-}
+const VALUES = [
+  { icon: Eye, title: "Transparency", desc: "Open analytics and reporting that build trust between police and communities." },
+  { icon: Lock, title: "Privacy first", desc: "Personal data stays on your servers and is visible only to authorised administrators." },
+  { icon: Zap, title: "Speed", desc: "Forecasts and alerts in well under a second, so teams can act while it matters." },
+  { icon: Globe, title: "Scalability", desc: "Designed to grow from a single neighbourhood to a metropolitan city." },
+]
 
-/* ─── Value card ───────────────────────────────────────────────────────────── */
-function ValueCard({ icon: Icon, title, desc }: { icon: any; title: string; desc: string }) {
-  return (
-    <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/10 rounded-2xl p-6 text-center hover:border-indigo-400/30 transition-all duration-300">
-      <div className="w-12 h-12 mx-auto rounded-xl bg-indigo-500/20 flex items-center justify-center mb-4">
-        <Icon className="w-6 h-6 text-indigo-400" />
-      </div>
-      <h3 className="text-lg font-semibold text-white mb-2">{title}</h3>
-      <p className="text-sm text-white/60 leading-relaxed">{desc}</p>
-    </div>
-  )
-}
+const PROCESS = [
+  { icon: BarChart3, title: "Data collection", desc: "Historical crime records, zone attributes such as lighting, CCTV coverage and crowd levels, plus the calendar and holidays." },
+  { icon: BrainCircuit, title: "AI analysis", desc: "An XGBoost model trained on spatial and temporal patterns estimates expected severity and volume for every zone and hour." },
+  { icon: Zap, title: "Predictive alerts", desc: "Risk levels, alerts and recommended patrol routes are generated for zone commanders." },
+  { icon: Users, title: "Smart response", desc: "Officers receive optimised patrols, live zone intelligence and one-tap emergency alerts on their phones." },
+]
+
+const TEAM = [
+  { name: "Ashwin Deshmukh", role: "Lead Developer", desc: "Full-stack engineer passionate about AI-driven solutions for urban safety." },
+  { name: "Priya Sharma", role: "ML Engineer", desc: "Specialises in predictive modelling and spatial-temporal crime analysis." },
+  { name: "Rohit Patil", role: "Frontend Lead", desc: "Expert in crafting intuitive dashboards and real-time data visualisations." },
+  { name: "Meera Nair", role: "Data Analyst", desc: "Transforms raw crime data into actionable intelligence for law enforcement." },
+]
+
+const initials = (name: string) => name.split(" ").map((p) => p[0]).join("").slice(0, 2)
 
 export default function AboutPage() {
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
-      <Navbar />
-
-      {/* Hero */}
-      <section className="relative pt-32 pb-20 overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-b from-indigo-600/10 via-transparent to-transparent" />
-        <div className="relative mx-auto max-w-4xl px-4 text-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-sm font-medium mb-8">
-            <Shield className="w-4 h-4" />
-            About JanRakshAI
-          </div>
-          <h1 className="text-4xl md:text-6xl font-bold mb-6 leading-tight">
-            AI-Powered{" "}
-            <span className="bg-gradient-to-r from-orange-400 to-orange-500 bg-clip-text text-transparent">
-              Public Safety
-            </span>{" "}
-            Intelligence
-          </h1>
-          <p className="text-lg md:text-xl text-white/60 max-w-2xl mx-auto leading-relaxed">
-            JanRakshAI is a next-generation predictive policing and urban safety platform
-            that leverages machine learning, real-time analytics, and crowd density prediction
-            to keep communities safe.
-          </p>
-        </div>
-      </section>
+    <div className="min-h-screen bg-background text-foreground">
+      <SiteHeader />
+      <PageHero
+        icon={Shield}
+        eyebrow="About JanRakshAI"
+        title={<>AI-powered <Highlight>public safety</Highlight> intelligence</>}
+        description="JanRakshAI is a predictive policing and urban safety platform that uses machine learning, real-time analytics and crowd forecasting to help keep communities safe."
+      />
 
       {/* Mission */}
-      <section className="py-20 border-t border-white/5">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="grid md:grid-cols-2 gap-16 items-center">
-            <div>
-              <h2 className="text-3xl font-bold mb-6">
-                Our <span className="text-orange-400">Mission</span>
-              </h2>
-              <p className="text-white/60 leading-relaxed mb-4">
-                We believe in a future where technology empowers law enforcement to be
-                proactive rather than reactive. JanRakshAI combines cutting-edge artificial
-                intelligence with real-world policing to predict, prevent, and respond to
-                threats before they escalate.
-              </p>
-              <p className="text-white/60 leading-relaxed mb-6">
-                Built for cities like Mumbai, our platform analyses historical crime data,
-                crowd density patterns, and environmental factors to generate actionable
-                intelligence for patrol officers, station heads, and administrators.
-              </p>
-              <div className="flex flex-wrap gap-3">
-                {["Predictive Analytics", "Real-time Monitoring", "AI Crowd Intelligence", "Smart Patrols"].map((t) => (
-                  <span key={t} className="px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-medium">
-                    {t}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              {[
-                { num: "30+", label: "Zones Monitored" },
-                { num: "24/7", label: "Real-time Analysis" },
-                { num: "95%", label: "Prediction Accuracy" },
-                { num: "60%", label: "Response Time Cut" },
-              ].map((s) => (
-                <div key={s.label} className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/10 rounded-2xl p-6 text-center">
-                  <p className="text-3xl font-bold text-orange-400 mb-1">{s.num}</p>
-                  <p className="text-xs text-white/50 font-medium">{s.label}</p>
-                </div>
+      <section className="px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mx-auto grid max-w-6xl items-center gap-12 lg:grid-cols-2">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Our <Highlight>mission</Highlight></h2>
+            <p className="mt-6 text-lg leading-relaxed text-muted-foreground">
+              We believe technology should help law enforcement be proactive rather than reactive. JanRakshAI combines
+              artificial intelligence with real-world policing to predict, prevent and respond to threats before they escalate.
+            </p>
+            <p className="mt-4 leading-relaxed text-muted-foreground">
+              Built for cities like Mumbai, the platform analyses historical crime data, crowd patterns and environmental
+              factors to produce actionable intelligence for patrol officers, station heads and administrators.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-2">
+              {["Predictive analytics", "Real-time monitoring", "Crowd intelligence", "Smart patrols"].map((t) => (
+                <span key={t} className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-sm font-medium text-primary">{t}</span>
               ))}
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            {FACTS.map((s) => (
+              <div key={s.label} className="rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
+                <p className="text-4xl font-extrabold tracking-tight text-foreground">{s.num}</p>
+                <p className="mt-2 text-sm text-muted-foreground">{s.label}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
       {/* Values */}
-      <section className="py-20 border-t border-white/5">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="text-center mb-12">
-            <h2 className="text-3xl font-bold mb-4">
-              Core <span className="text-orange-400">Values</span>
-            </h2>
-            <p className="text-white/60 max-w-xl mx-auto">
-              The principles that drive every aspect of our platform
-            </p>
+      <section className="bg-muted/40 px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl">
+          <div className="mx-auto mb-12 max-w-2xl text-center">
+            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Core <Highlight>values</Highlight></h2>
+            <p className="mt-4 text-muted-foreground">The principles behind every part of the platform</p>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <ValueCard icon={Eye} title="Transparency" desc="Open analytics and reporting that builds trust between police and communities." />
-            <ValueCard icon={Shield} title="Privacy First" desc="Anonymised data processing with strict privacy compliance and data governance." />
-            <ValueCard icon={Zap} title="Speed" desc="Sub-second predictions and real-time alerts for rapid response deployment." />
-            <ValueCard icon={Globe} title="Scalability" desc="Designed to scale from neighborhoods to metropolitan cities with millions." />
-          </div>
-        </div>
-      </section>
-
-      {/* How it Works */}
-      <section className="py-20 border-t border-white/5">
-        <div className="mx-auto max-w-5xl px-4">
-          <h2 className="text-3xl font-bold text-center mb-12">
-            How It <span className="text-orange-400">Works</span>
-          </h2>
-          <div className="space-y-8">
-            {[
-              { step: "01", title: "Data Collection", desc: "Aggregate historical crime data, CCTV feeds, environmental sensors, and crowd density readings from across the city.", icon: BarChart3 },
-              { step: "02", title: "AI Analysis", desc: "Our ML engine processes spatial-temporal patterns using XGBoost, LightGBM, and statistical models to identify hotspots and predict crowd surges.", icon: TrendingUp },
-              { step: "03", title: "Predictive Alerts", desc: "Generate real-time alerts with risk scores, recommended patrol routes, and crowd density warnings for zone commanders.", icon: Zap },
-              { step: "04", title: "Smart Response", desc: "Officers receive optimised patrol assignments, live zone intelligence, and instant communication through the mobile dashboard.", icon: Users },
-            ].map((s) => (
-              <div key={s.step} className="flex gap-6 items-start group">
-                <div className="flex-none w-14 h-14 rounded-xl bg-gradient-to-br from-orange-500 to-indigo-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-orange-500/20">
-                  {s.step}
-                </div>
-                <div className="flex-1 bg-gradient-to-r from-white/[0.04] to-transparent border border-white/10 rounded-xl p-6 group-hover:border-indigo-400/30 transition-all duration-300">
-                  <div className="flex items-center gap-3 mb-2">
-                    <s.icon className="w-5 h-5 text-orange-400" />
-                    <h3 className="text-lg font-semibold text-white">{s.title}</h3>
-                  </div>
-                  <p className="text-sm text-white/60 leading-relaxed">{s.desc}</p>
-                </div>
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {VALUES.map((v) => (
+              <div key={v.title} className="rounded-2xl border border-border bg-card p-6 transition-all hover:-translate-y-1 hover:shadow-lg">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary"><v.icon className="h-5 w-5" /></span>
+                <h3 className="mt-4 font-semibold">{v.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{v.desc}</p>
               </div>
             ))}
           </div>
         </div>
       </section>
 
+      {/* Process */}
+      <section className="px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl">
+          <h2 className="mb-12 text-center text-3xl font-bold tracking-tight sm:text-4xl">How it <Highlight>works</Highlight></h2>
+          <ol className="relative grid gap-6 md:grid-cols-2">
+            {PROCESS.map((s, i) => (
+              <li key={s.title} className="flex gap-5 rounded-2xl border border-border bg-card p-6">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-indigo-700 text-lg font-bold text-white shadow-lg shadow-primary/25">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <div>
+                  <h3 className="flex items-center gap-2 font-semibold"><s.icon className="h-4 w-4 text-primary" /> {s.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{s.desc}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
+
       {/* Team */}
-      <section className="py-20 border-t border-white/5">
-        <div className="mx-auto max-w-6xl px-4">
-          <div className="text-center mb-12">
-            <h2 className="text-3xl font-bold mb-4">
-              Our <span className="text-orange-400">Team</span>
-            </h2>
-            <p className="text-white/60">The minds behind JanRakshAI</p>
+      <section className="bg-muted/40 px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl">
+          <div className="mx-auto mb-12 max-w-2xl text-center">
+            <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Our <Highlight>team</Highlight></h2>
+            <p className="mt-4 text-muted-foreground">The people behind JanRakshAI</p>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <TeamCard name="Ashwin Deshmukh" role="Lead Developer" desc="Full-stack engineer passionate about AI-driven solutions for urban safety." />
-            <TeamCard name="Priya Sharma" role="ML Engineer" desc="Specialises in predictive modelling and spatial-temporal crime analysis." />
-            <TeamCard name="Rohit Patil" role="Frontend Lead" desc="Expert in crafting intuitive dashboards and real-time data visualisations." />
-            <TeamCard name="Meera Nair" role="Data Analyst" desc="Transforms raw crime data into actionable intelligence for law enforcement." />
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {TEAM.map((m) => (
+              <div key={m.name} className="rounded-2xl border border-border bg-card p-6 text-center">
+                <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-orange-400 to-orange-600 text-xl font-bold text-white shadow-lg shadow-orange-500/25">
+                  {initials(m.name)}
+                </span>
+                <h3 className="mt-4 font-semibold">{m.name}</h3>
+                <p className="text-sm font-medium text-primary">{m.role}</p>
+                <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{m.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>
 
       {/* CTA */}
-      <section className="py-20 border-t border-white/5">
-        <div className="mx-auto max-w-3xl px-4 text-center">
-          <h2 className="text-3xl font-bold mb-4">
-            Ready to Transform <span className="text-orange-400">Public Safety</span>?
-          </h2>
-          <p className="text-white/60 mb-8 max-w-xl mx-auto">
-            Join law enforcement agencies across India using AI-powered intelligence to protect their communities.
+      <section className="px-4 py-20 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-4xl rounded-3xl border border-border bg-gradient-to-br from-primary/10 via-card to-orange-500/10 p-10 text-center">
+          <Languages className="mx-auto h-10 w-10 text-primary" />
+          <h2 className="mt-4 text-3xl font-bold tracking-tight">Ready to transform <Highlight>public safety</Highlight>?</h2>
+          <p className="mx-auto mt-4 max-w-xl text-muted-foreground">
+            Join law enforcement teams using AI-powered intelligence to protect their communities.
           </p>
-          <div className="flex flex-wrap justify-center gap-4">
-            <Link href="/request">
-              <Button className="bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white shadow-lg shadow-orange-500/25 px-8 py-6 text-base border-0">
-                Request Access <ArrowRight className="ml-2 w-4 h-4" />
-              </Button>
-            </Link>
-            <Link href="/contact">
-              <Button variant="ghost" className="text-white/80 hover:text-white hover:bg-white/10 border border-white/20 px-8 py-6 text-base">
-                Contact Us
-              </Button>
-            </Link>
+          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+            <Button asChild size="lg" className="bg-orange-500 text-white hover:bg-orange-600">
+              <Link href="/request">Request access <ArrowRight className="ml-2 h-4 w-4" /></Link>
+            </Button>
+            <Button asChild size="lg" variant="outline">
+              <Link href="/contact">Contact us</Link>
+            </Button>
           </div>
         </div>
       </section>
 
-      <Footer />
+      <SiteFooter />
     </div>
   )
 }

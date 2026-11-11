@@ -387,3 +387,54 @@ def test_seeded_sessions_survive_a_fresh_serverless_instance():
     db.close()
     # What a brand-new instance would compute when seeding
     assert stored == hash_password(demo_password(), seeded_salt(DEMO_ADMIN_EMAIL))
+
+
+# ─── Assignment changes, zone linking, FIR evidence ─────
+
+def test_admin_can_reassign_patrol_but_officer_cannot():
+    officers = client.get("/api/officers").json()
+    zone = client.get("/api/zones").json()[3]
+    p = client.post("/api/patrols", json={}).json()
+    r = client.patch(f"/api/patrols/{p['id']}", json={
+        "zoneId": zone["zoneId"], "leadOfficerId": officers[0]["id"], "officerIds": [officers[0]["id"], officers[1]["id"]],
+    })
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["zoneId"] == zone["id"] and body["leadOfficerId"] == officers[0]["id"] and len(body["officers"]) == 2
+    # officers may update operational status, but not assignments
+    assert officer.patch(f"/api/patrols/{p['id']}", json={"bodycamStatus": "RECORDING"}).status_code == 200
+    assert officer.patch(f"/api/patrols/{p['id']}", json={"zoneId": zone["zoneId"]}).status_code == 403
+    assert client.patch(f"/api/patrols/{p['id']}", json={"officerIds": ["missing"]}).status_code == 404
+
+
+def test_link_complaint_to_zone():
+    c = client.post("/api/complaints", json={"type": "Noise", "description": "Loud music", "location": "Market"}).json()
+    zone = client.get("/api/zones").json()[0]
+    r = client.patch(f"/api/complaints/{c['id']}", json={"zoneId": zone["zoneId"]})
+    assert r.status_code == 200 and r.json()["zoneId"] == zone["id"]
+    assert client.patch(f"/api/complaints/{c['id']}", json={"zoneId": "nowhere"}).status_code == 404
+
+
+TINY_JPEG = "data:image/jpeg;base64," + "A" * 400
+
+
+def test_fir_with_photo_evidence():
+    r = client.post("/api/firs", json={
+        "incidentType": "Theft", "incidentDate": "2026-11-01", "location": "Station Road", "complainantName": "A",
+        "evidence": [{"name": "scene.jpg", "image": TINY_JPEG}],
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["evidence"][0]["name"] == "scene.jpg"
+
+
+@pytest.mark.parametrize("evidence", [
+    [{"name": "x.svg", "image": "data:image/svg+xml;base64,AAAA"}],          # not an allowed image type
+    [{"name": "x.jpg", "image": "javascript:alert(1)"}],                       # not a data URL
+    [{"name": f"{i}.jpg", "image": TINY_JPEG} for i in range(4)],             # too many
+    [{"name": "big.jpg", "image": "data:image/jpeg;base64," + "A" * 600_000}],  # too large
+])
+def test_fir_evidence_validation(evidence):
+    r = client.post("/api/firs", json={
+        "incidentType": "Theft", "incidentDate": "2026-11-01", "location": "L", "complainantName": "A", "evidence": evidence,
+    })
+    assert r.status_code == 422

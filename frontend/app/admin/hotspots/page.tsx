@@ -444,8 +444,16 @@ export default function HotspotAnalysis() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button variant="outline" size="sm" className="gap-1 ml-auto bg-transparent">
-              <SlidersHorizontal className="h-3 w-3" />
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1 ml-auto bg-transparent text-xs"
+              aria-label="Reset filters"
+              title="Reset filters"
+              disabled={filterStatus === "all" && sortBy === "risk" && !searchQuery}
+              onClick={() => { setFilterStatus("all"); setSortBy("risk"); setSearchQuery("") }}
+            >
+              <SlidersHorizontal className="h-3 w-3" /> Reset
             </Button>
           </div>
         </div>

@@ -21,8 +21,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { complaintsAPI, alertsAPI, errorMessage } from "@/lib/api"
-import type { Complaint, Alert } from "@/app/api/index"
+import { complaintsAPI, alertsAPI, officersAPI, zonesAPI, errorMessage } from "@/lib/api"
+import type { Complaint, Alert, PoliceOfficer, Zone } from "@/app/api/index"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Select as UiSelect, SelectContent as UiSelectContent, SelectItem as UiSelectItem, SelectTrigger as UiSelectTrigger, SelectValue as UiSelectValue } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
+import { Label } from "@/components/ui/label"
 import { toast } from "sonner"
 
 export default function ComplaintsAlerts() {
@@ -34,6 +38,45 @@ export default function ComplaintsAlerts() {
   const [alerts, setAlerts] = useState<Alert[]>([])
   const [stats, setStats] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  const [officers, setOfficers] = useState<PoliceOfficer[]>([])
+  const [zones, setZones] = useState<Zone[]>([])
+  const [action, setAction] = useState<{ kind: "resolve" | "escalate" | "zone"; complaint: Complaint } | null>(null)
+  const [actionValue, setActionValue] = useState("")
+  const [actionBusy, setActionBusy] = useState(false)
+
+  useEffect(() => {
+    officersAPI.getAvailable().then(setOfficers).catch(() => setOfficers([]))
+    zonesAPI.getAll().then(setZones).catch(() => setZones([]))
+  }, [])
+
+  const openAction = (kind: "resolve" | "escalate" | "zone", complaint: Complaint) => {
+    setActionValue(kind === "zone" ? complaint.zoneId ?? "" : "")
+    setAction({ kind, complaint })
+  }
+
+  const runAction = async () => {
+    if (!action) return
+    const value = actionValue.trim()
+    if (!value) {
+      toast.error(action.kind === "resolve" ? "Add resolution notes." : action.kind === "escalate" ? "Choose an officer." : "Choose a zone.")
+      return
+    }
+    setActionBusy(true)
+    try {
+      if (action.kind === "resolve") await complaintsAPI.resolve(action.complaint.id, value)
+      if (action.kind === "escalate") await complaintsAPI.escalate(action.complaint.id, value)
+      if (action.kind === "zone") await complaintsAPI.update(action.complaint.id, { zoneId: value })
+      toast.success(
+        action.kind === "resolve" ? "Complaint resolved" : action.kind === "escalate" ? "Complaint escalated" : "Complaint linked to zone",
+      )
+      setAction(null)
+      fetchData()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setActionBusy(false)
+    }
+  }
 
   const fetchData = async () => {
     try {
@@ -60,17 +103,11 @@ export default function ComplaintsAlerts() {
     fetchData()
   }, [statusFilter, priorityFilter])
 
-  const handleResolve = async (id: string) => {
-    const resolution = prompt("Enter resolution notes:")?.trim()
-    if (!resolution) return
-    try {
-      await complaintsAPI.resolve(id, resolution)
-      toast.success("Complaint resolved")
-      fetchData()
-    } catch (err) {
-      toast.error(errorMessage(err))
-    }
+  const handleResolve = (id: string) => {
+    const c = complaints.find((x) => x.id === id)
+    if (c) openAction("resolve", c)
   }
+
 
   const handleAcknowledge = async (id: string) => {
     try {
@@ -252,13 +289,13 @@ export default function ComplaintsAlerts() {
                                 <CheckCircle className="h-3 w-3" />
                                 Resolve
                               </Button>
-                              <Button size="sm" variant="outline" className="gap-1 bg-transparent">
+                              <Button size="sm" variant="outline" className="gap-1 bg-transparent" onClick={() => openAction("escalate", complaint)}>
                                 <AlertTriangle className="h-3 w-3" />
                                 Escalate
                               </Button>
-                              <Button size="sm" variant="outline" className="gap-1 bg-transparent">
+                              <Button size="sm" variant="outline" className="gap-1 bg-transparent" onClick={() => openAction("zone", complaint)}>
                                 <LinkIcon className="h-3 w-3" />
-                                Link to Zone
+                                {complaint.zoneId ? "Change zone" : "Link to zone"}
                               </Button>
                             </>
                           )}
@@ -377,6 +414,50 @@ export default function ComplaintsAlerts() {
           </Card>
         </div>
       )}
+      <Dialog open={!!action} onOpenChange={(o) => !o && setAction(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {action?.kind === "resolve" ? "Resolve complaint" : action?.kind === "escalate" ? "Escalate complaint" : "Link complaint to a zone"}
+            </DialogTitle>
+            <DialogDescription>
+              {action?.complaint.complaintNumber} · {action?.complaint.type} · {action?.complaint.location}
+            </DialogDescription>
+          </DialogHeader>
+          {action?.kind === "resolve" ? (
+            <div className="space-y-2">
+              <Label htmlFor="resolution">Resolution notes</Label>
+              <Textarea id="resolution" rows={4} maxLength={5000} value={actionValue} onChange={(e) => setActionValue(e.target.value)}
+                placeholder="What was done to resolve this complaint?" />
+            </div>
+          ) : action?.kind === "escalate" ? (
+            <div className="space-y-2">
+              <Label>Assign to officer</Label>
+              <UiSelect value={actionValue} onValueChange={setActionValue}>
+                <UiSelectTrigger><UiSelectValue placeholder="Choose an officer" /></UiSelectTrigger>
+                <UiSelectContent>
+                  {officers.map((o) => <UiSelectItem key={o.id} value={o.id}>{o.name || o.email}{o.rank ? ` · ${o.rank}` : ""}</UiSelectItem>)}
+                </UiSelectContent>
+              </UiSelect>
+              <p className="text-xs text-muted-foreground">The complaint becomes high priority and moves to investigating.</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <Label>Zone</Label>
+              <UiSelect value={actionValue} onValueChange={setActionValue}>
+                <UiSelectTrigger><UiSelectValue placeholder="Choose a zone" /></UiSelectTrigger>
+                <UiSelectContent>
+                  {zones.map((z) => <UiSelectItem key={z.id} value={z.id}>{z.name}</UiSelectItem>)}
+                </UiSelectContent>
+              </UiSelect>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAction(null)}>Cancel</Button>
+            <Button onClick={runAction} disabled={actionBusy}>{actionBusy ? "Saving…" : "Confirm"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

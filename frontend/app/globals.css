@@ -184,3 +184,7 @@
 .jr-map-dark .leaflet-container {
   background: #0b0f19;
 }
+
+/* Soft glow behind public page heroes (theme aware) */
+:root { --hero-glow-1: rgba(79, 70, 229, 0.12); }
+.dark { --hero-glow-1: rgba(99, 102, 241, 0.22); }

@@ -15,8 +15,8 @@ import { saveSession, useSession } from "@/lib/auth"
 import { timeAgo } from "@/lib/format"
 import { useApi } from "@/lib/use-api"
 import { cn } from "@/lib/utils"
+import { usePWAInstall } from "@/lib/use-pwa-install"
 
-type BeforeInstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 
 interface Health {
   status: string
@@ -38,22 +38,13 @@ export default function AdminSettings() {
   const session = useSession()
   const { theme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
-  const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null)
-  const [installed, setInstalled] = useState(false)
+  const { canPrompt, installed, install } = usePWAInstall()
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" })
   const [saving, setSaving] = useState(false)
   const status = useApi(loadStatus, [])
 
   useEffect(() => {
     setMounted(true)
-    setInstalled(window.matchMedia("(display-mode: standalone)").matches)
-    const onPrompt = (e: Event) => {
-      e.preventDefault()
-      setInstallEvent(e as BeforeInstallPromptEvent)
-    }
-    window.addEventListener("beforeinstallprompt", onPrompt)
-    window.addEventListener("appinstalled", () => setInstalled(true))
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt)
   }, [])
 
   const user = session?.user
@@ -74,14 +65,6 @@ export default function AdminSettings() {
     } finally {
       setSaving(false)
     }
-  }
-
-  const install = async () => {
-    if (!installEvent) return
-    await installEvent.prompt()
-    const choice = await installEvent.userChoice
-    if (choice.outcome === "accepted") setInstalled(true)
-    setInstallEvent(null)
   }
 
   const health = status.data?.health
@@ -182,8 +165,8 @@ export default function AdminSettings() {
         <CardContent className="space-y-3 text-sm">
           {installed ? (
             <p className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-4 w-4" /> Installed on this device</p>
-          ) : installEvent ? (
-            <Button onClick={install}><Download className="mr-2 h-4 w-4" /> Install JanRakshAI</Button>
+          ) : canPrompt ? (
+            <Button onClick={() => install()}><Download className="mr-2 h-4 w-4" /> Install JanRakshAI</Button>
           ) : (
             <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
               <li><strong className="text-foreground">Android / Chrome / Edge:</strong> open the browser menu, then choose &quot;Install app&quot; or &quot;Add to Home screen&quot;.</li>

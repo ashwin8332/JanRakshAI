@@ -37,19 +37,24 @@ demo mode.
 - Live dashboard: zone risk counts, active patrols, FIRs (24 hours / 7 days), recent alerts, crime heatmap.
 - Hotspot analysis: interactive map with heatmap, individual incidents and zone outlines. One click creates a patrol for a zone.
 - AI patrol planning: 24-hour risk forecast in 2-hour slots for every zone. Generates optimised patrols and can auto-assign officers.
-- FIR management, complaints and alerts, live patrol monitoring, crowd-density forecasts.
+- FIR management: view details and photo evidence, assign an investigating officer, update status and notes, and bulk-import FIRs from a CSV file (a template is provided in the upload dialog).
+- Complaints and alerts: resolve, escalate and link complaints to zones.
+- Live monitoring: map of active patrols with routes and zones, body-cam status, message or alert a unit, broadcast to all patrols, and full-screen view.
+- Patrol planning: view a patrol's route, change its zone, lead officer and team, and export or send the day's plan.
+- Crowd-density forecasts.
 - Officer management: add officers, set or reset passwords, activate or suspend accounts, promote to administrator.
 - Settings: change your password, choose light, dark or system theme, install the app, and see live system status.
 
 **Patrol unit (officers, mobile-first)**
 - Your own active patrol with checkpoint check-in, GPS location sharing and an AI risk outlook for the next 6 hours.
 - One-tap emergency SOS to the command center.
-- Route map with checkpoints, field FIR filing with GPS, alerts with acknowledgement, patrol history.
+- Route map with checkpoints, field FIR filing with GPS and up to 3 photos (taken with the camera or chosen from the gallery), alerts with acknowledgement, patrol history.
+- Body camera: uses the device camera (rear camera preferred) to record video clips and take time-stamped snapshots. Clips stay on the device until you download them, and the command center sees when a unit is recording. Clear messages explain what to do if camera access is blocked.
 
 **For everyone**
 - Multilingual assistant in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu and Assamese, with voice input and read-aloud.
 - Light and dark themes that follow the device setting.
-- Works on phones, tablets and desktops. Installable as an app.
+- Works on phones, tablets and desktops. Installable as an app, with an install prompt on supported browsers.
 - Free maps: [OpenFreeMap](https://openfreemap.org/) vector tiles built from [OpenStreetMap](https://www.openstreetmap.org/) data, with no API key, registration or usage limits. Standard OpenStreetMap tiles are used automatically if a device cannot show vector maps.
 
 ## Demo logins
@@ -250,6 +255,9 @@ JanRakshAI is a Progressive Web App:
 - **iPhone or iPad (Safari):** tap **Share**, then **Add to Home Screen**.
 - **Desktop Chrome or Edge:** click the install icon in the address bar, or use Admin > Settings > Install app.
 
+Supported browsers also show a small install prompt a few seconds after the page opens.
+Choosing **Not now** hides it for 14 days.
+
 The service worker caches only static files and an offline page. Police data and
 API responses are never stored on the device.
 
@@ -336,7 +344,8 @@ frontend/
 
 ## Limitations
 
-- The body-cam and events pages are illustrative screens. They don't stream real camera feeds.
+- Body-cam recordings are kept in the browser on the device; they are not uploaded or streamed to the command center. The camera needs HTTPS (Vercel provides it) or `localhost`.
+- The events list is maintained in `frontend/app/events/page.tsx`.
 - Without `DATABASE_URL`, data on Vercel is temporary. See [Keep data permanently](#3-keep-data-permanently-recommended).
 - Maps load from OpenFreeMap, falling back to OpenStreetMap. If a network blocks both,
   all data layers are still shown, with a notice instead of the street map.

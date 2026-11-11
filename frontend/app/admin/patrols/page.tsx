@@ -28,6 +28,7 @@ import {
   Play,
   Eye,
   CloudRain, CloudLightning, CloudFog, Cloud, ThermometerSun, Sun,
+  Download,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -63,7 +64,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { patrolsAPI, zonesAPI, officersAPI, predictionsAPI, errorMessage } from "@/lib/api"
+import { patrolsAPI, zonesAPI, officersAPI, predictionsAPI, alertsAPI, errorMessage } from "@/lib/api"
+import PatrolDetailsDialog, { type PatrolDialogSection } from "@/components/patrol-details-dialog"
 import type { Patrol, Zone, PoliceOfficer } from "@/app/api/index"
 import { toast } from "sonner"
 
@@ -145,7 +147,55 @@ export default function PatrolManagement() {
   const [officers, setOfficers] = useState<PoliceOfficer[]>([])
 
   // AI Predictions
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
+  // Local (not UTC) date, so the default is "today" in India even before 05:30
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+  })
+  const [dialogPatrol, setDialogPatrol] = useState<Patrol | null>(null)
+  const [dialogSection, setDialogSection] = useState<PatrolDialogSection>("details")
+  const [sendingPlan, setSendingPlan] = useState(false)
+
+  const openPatrol = (patrol: Patrol, section: PatrolDialogSection) => {
+    setDialogSection(section)
+    setDialogPatrol(patrol)
+  }
+
+  const exportPlan = () => {
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`
+    const rows = [
+      ["Patrol", "Status", "Zone", "Lead officer", "Team", "Scheduled start", "Scheduled end", "Checkpoints done", "Checkpoints total"],
+      ...patrols.map((p) => [
+        p.patrolNumber, p.status, p.zone?.name ?? "", p.leadOfficer?.name ?? "",
+        p.officers.map((o) => o.name || o.email).join("; "), p.scheduledStart ?? "", p.scheduledEnd ?? "",
+        p.completedCheckpoints, p.totalCheckpoints,
+      ]),
+    ]
+    const csv = rows.map((r) => r.map(esc).join(",")).join("\r\n")
+    const a = document.createElement("a")
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }))
+    a.download = `patrol-plan-${selectedDate}.csv`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+  }
+
+  const sendPlan = async () => {
+    const active = patrols.filter((p) => p.status === "ACTIVE").length
+    if (!confirm(`Notify all patrol units that the plan has been updated (${active} active patrols)?`)) return
+    setSendingPlan(true)
+    try {
+      await alertsAPI.create({
+        type: "PATROL",
+        priority: "MEDIUM",
+        message: `Patrol plan updated: ${active} active patrol${active === 1 ? "" : "s"}. Check your assignment and route.`,
+      })
+      toast.success("Plan sent to all patrol units")
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setSendingPlan(false)
+    }
+  }
   const [predictions, setPredictions] = useState<DayPredictions | null>(null)
   const [predictionsLoading, setPredictionsLoading] = useState(false)
   const [generatingPatrols, setGeneratingPatrols] = useState(false)
@@ -206,7 +256,8 @@ export default function PatrolManagement() {
       await patrolsAPI.create({
         zoneId: formData.zoneId || undefined,
         officerIds: formData.officerIds,
-        scheduledStart: formData.scheduledStart ? new Date(formData.scheduledStart).toISOString() : undefined,
+        // datetime-local value as-is: schedules are stored as local wall-clock time
+        scheduledStart: formData.scheduledStart || undefined,
       })
       setIsAddPatrolOpen(false)
       setFormData({ zoneId: "", officerIds: [], scheduledStart: "" })
@@ -305,8 +356,12 @@ export default function PatrolManagement() {
             <RefreshCw className="h-4 w-4" />
             Refresh
           </Button>
-          <Button variant="outline" className="gap-2 bg-transparent">
-            <Send className="h-4 w-4" />
+          <Button variant="outline" className="gap-2 bg-transparent" onClick={exportPlan} disabled={patrols.length === 0}>
+            <Download className="h-4 w-4" />
+            Export CSV
+          </Button>
+          <Button variant="outline" className="gap-2 bg-transparent" onClick={sendPlan} disabled={sendingPlan || patrols.length === 0}>
+            {sendingPlan ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             Send Plan
           </Button>
           <Dialog open={isAddPatrolOpen} onOpenChange={setIsAddPatrolOpen}>
@@ -1060,16 +1115,16 @@ export default function PatrolManagement() {
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
-                                  <DropdownMenuItem className="gap-2">
+                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "details")}>
                                     <Eye className="h-4 w-4" /> View Details
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem className="gap-2">
+                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "route")}>
                                     <Route className="h-4 w-4" /> View Route
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem className="gap-2">
+                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "assign")}>
                                     <Users className="h-4 w-4" /> Reassign Officers
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem className="gap-2">
+                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "assign")}>
                                     <MapPin className="h-4 w-4" /> Change Zone
                                   </DropdownMenuItem>
                                 </DropdownMenuContent>
@@ -1146,6 +1201,15 @@ export default function PatrolManagement() {
           </div>
         </TabsContent>
       </Tabs>
+      <PatrolDetailsDialog
+        patrol={dialogPatrol}
+        open={!!dialogPatrol}
+        onOpenChange={(o) => !o && setDialogPatrol(null)}
+        zones={zones}
+        officers={officers}
+        section={dialogSection}
+        onSaved={fetchData}
+      />
     </div>
   )
 }

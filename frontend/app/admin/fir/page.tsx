@@ -9,8 +9,10 @@ import {
   MoreHorizontal, 
   Eye, 
   Pencil, 
-  Trash2,
   MapPin,
+  Download,
+  Loader2,
+  ExternalLink,
   Calendar,
   FileText,
   RefreshCw,
@@ -24,6 +26,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -43,6 +46,7 @@ import {
 } from "@/components/ui/select"
 import { firsAPI, zonesAPI, officersAPI, errorMessage } from "@/lib/api"
 import { toast } from "sonner"
+import { Textarea } from "@/components/ui/textarea"
 
 // Types
 interface FIR {
@@ -66,7 +70,41 @@ interface FIR {
   assignedTo?: { name?: string; email: string }
   zoneId?: string
   zone?: { name: string }
+  evidence?: { name: string; image: string }[] | null
+  investigationNotes?: string | null
+  closureReason?: string | null
   createdAt: string
+}
+
+const FIR_STATUSES = ["FILED", "UNDER_INVESTIGATION", "TRANSFERRED", "CLOSED"] as const
+const CSV_COLUMNS = ["incidentType", "incidentDate", "incidentTime", "location", "description", "complainantName", "complainantPhone", "complainantEmail", "accusedName"]
+const MAX_IMPORT_ROWS = 200
+
+/** Minimal RFC 4180 CSV parser (quoted fields, escaped quotes, CRLF line endings). */
+function parseCSV(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ""
+  let quoted = false
+  const src = text.replace(/^\uFEFF/, "")
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]
+    if (quoted) {
+      if (c === '"' && src[i + 1] === '"') { field += '"'; i++ }
+      else if (c === '"') quoted = false
+      else field += c
+    } else if (c === '"') quoted = true
+    else if (c === ",") { row.push(field); field = "" }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && src[i + 1] === "\n") i++
+      row.push(field); field = ""
+      if (row.some((v) => v.trim() !== "")) rows.push(row)
+      row = []
+    } else field += c
+  }
+  row.push(field)
+  if (row.some((v) => v.trim() !== "")) rows.push(row)
+  return rows
 }
 
 interface Zone {
@@ -95,6 +133,16 @@ export default function FIRManagement() {
   const [selectedStatus, setSelectedStatus] = useState("All Status")
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const [isUploadDialogOpen, setIsUploadDialogOpen] = useState(false)
+  const [firDialog, setFirDialog] = useState<{ fir: FIR; mode: "details" | "assign" | "status" } | null>(null)
+  const [dialogOfficer, setDialogOfficer] = useState("")
+  const [dialogStatus, setDialogStatus] = useState("FILED")
+  const [dialogNotes, setDialogNotes] = useState("")
+  const [dialogReason, setDialogReason] = useState("")
+  const [dialogBusy, setDialogBusy] = useState(false)
+  const [csvFile, setCsvFile] = useState<File | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [importProgress, setImportProgress] = useState(0)
+  const [importResult, setImportResult] = useState<{ ok: number; failed: { row: number; error: string }[]; truncated: boolean } | null>(null)
 
   // Form state
   const [formData, setFormData] = useState({
@@ -109,6 +157,121 @@ export default function FIRManagement() {
     accusedName: "",
     zoneId: "",
   })
+
+  const officerName = (id?: string | null) => {
+    const o = officers.find((x) => x.id === id)
+    return o ? o.name || o.email : null
+  }
+
+  const openFir = (fir: FIR, mode: "details" | "assign" | "status") => {
+    setDialogOfficer(fir.assignedToId ?? "")
+    setDialogStatus(fir.status === "DRAFT" ? "FILED" : fir.status)
+    setDialogNotes(fir.investigationNotes ?? "")
+    setDialogReason(fir.closureReason ?? "")
+    setFirDialog({ fir, mode })
+  }
+
+  const saveFirDialog = async () => {
+    if (!firDialog) return
+    setDialogBusy(true)
+    try {
+      if (firDialog.mode === "assign") {
+        if (!dialogOfficer) throw new Error("Choose an officer.")
+        await firsAPI.assign(firDialog.fir.id, dialogOfficer)
+        toast.success(`${firDialog.fir.firNumber} assigned to ${officerName(dialogOfficer) ?? "officer"}`)
+      } else {
+        if (dialogStatus === "CLOSED" && !dialogReason.trim()) throw new Error("Give a reason for closing this FIR.")
+        await firsAPI.update(firDialog.fir.id, {
+          status: dialogStatus,
+          investigationNotes: dialogNotes.trim() || undefined,
+          closureReason: dialogStatus === "CLOSED" ? dialogReason.trim() : undefined,
+        })
+        toast.success(`${firDialog.fir.firNumber} updated`)
+      }
+      setFirDialog(null)
+      fetchData()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setDialogBusy(false)
+    }
+  }
+
+  const downloadTemplate = () => {
+    const lines = [
+      CSV_COLUMNS.join(","),
+      'Theft,2026-11-01,18:30,"Station Road, Borivali West",Mobile phone snatched near the bus stop,Ravi Kumar,+91 98765 43210,ravi@example.com,',
+    ]
+    const url = URL.createObjectURL(new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" }))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "fir-import-template.csv"
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
+  }
+
+  const resetImport = () => {
+    setCsvFile(null)
+    setImportResult(null)
+    setImportProgress(0)
+  }
+
+  const importCSV = async () => {
+    if (!csvFile) return
+    if (csvFile.size > 1_000_000) {
+      toast.error("The file is larger than 1 MB. Split it into smaller files.")
+      return
+    }
+    let rows: string[][]
+    try {
+      rows = parseCSV(await csvFile.text())
+    } catch {
+      toast.error("Could not read this file.")
+      return
+    }
+    if (rows.length < 2) {
+      toast.error("The file has no data rows.")
+      return
+    }
+    const header = rows[0].map((h) => h.trim())
+    const missing = ["incidentType", "incidentDate", "location", "complainantName"].filter((c) => !header.includes(c))
+    if (missing.length) {
+      toast.error(`Missing column(s): ${missing.join(", ")}. Download the template for the expected format.`)
+      return
+    }
+    const data = rows.slice(1, MAX_IMPORT_ROWS + 1)
+    setImporting(true)
+    setImportProgress(0)
+    const failed: { row: number; error: string }[] = []
+    let ok = 0
+    for (let i = 0; i < data.length; i++) {
+      const rec: Record<string, string> = {}
+      header.forEach((h, j) => { rec[h] = (data[i][j] ?? "").trim() })
+      try {
+        await firsAPI.create({
+          incidentType: rec.incidentType,
+          incidentDate: rec.incidentDate,
+          incidentTime: rec.incidentTime || undefined,
+          location: rec.location,
+          description: rec.description || undefined,
+          complainantName: rec.complainantName,
+          complainantPhone: rec.complainantPhone || undefined,
+          complainantEmail: rec.complainantEmail || undefined,
+          accusedName: rec.accusedName || undefined,
+        })
+        ok++
+      } catch (err) {
+        failed.push({ row: i + 2, error: errorMessage(err) })
+      }
+      setImportProgress(i + 1)
+    }
+    setImporting(false)
+    setImportResult({ ok, failed, truncated: rows.length - 1 > MAX_IMPORT_ROWS })
+    if (ok) {
+      toast.success(`Imported ${ok} FIR${ok === 1 ? "" : "s"}`)
+      fetchData()
+    }
+  }
 
   const fetchData = async () => {
     try {
@@ -217,7 +380,7 @@ export default function FIRManagement() {
             <RefreshCw className="h-4 w-4" />
             Refresh
           </Button>
-          <Dialog open={isUploadDialogOpen} onOpenChange={setIsUploadDialogOpen}>
+          <Dialog open={isUploadDialogOpen} onOpenChange={(o) => { if (importing) return; setIsUploadDialogOpen(o); if (!o) resetImport() }}>
             <DialogTrigger asChild>
               <Button variant="outline" className="gap-2 bg-transparent">
                 <Upload className="h-4 w-4" />
@@ -231,20 +394,71 @@ export default function FIRManagement() {
                   Upload a CSV file containing FIR records
                 </DialogDescription>
               </DialogHeader>
-              <div className="space-y-4 py-4">
-                <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
-                  <Upload className="h-10 w-10 text-muted-foreground mx-auto mb-4" />
-                  <p className="text-sm text-muted-foreground mb-2">
-                    Drag and drop your CSV file here, or click to browse
-                  </p>
-                  <Button variant="outline" size="sm">Select File</Button>
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button variant="outline" onClick={() => setIsUploadDialogOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button>Upload</Button>
-                </div>
+              <div className="space-y-4 py-2">
+                {importResult ? (
+                  <div className="space-y-3 text-sm" role="status">
+                    <p className="font-medium">
+                      Imported {importResult.ok} of {importResult.ok + importResult.failed.length} row{importResult.ok + importResult.failed.length === 1 ? "" : "s"}.
+                    </p>
+                    {importResult.truncated && (
+                      <p className="text-muted-foreground">Only the first {MAX_IMPORT_ROWS} rows were processed.</p>
+                    )}
+                    {importResult.failed.length > 0 && (
+                      <ul className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+                        {importResult.failed.map((f) => <li key={f.row}>Row {f.row}: {f.error}</li>)}
+                      </ul>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <Button variant="outline" onClick={resetImport}>Import another file</Button>
+                      <Button onClick={() => { setIsUploadDialogOpen(false); resetImport() }}>Done</Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <label
+                      htmlFor="fir-csv"
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        const f = e.dataTransfer.files?.[0]
+                        if (f) setCsvFile(f)
+                      }}
+                      className="block cursor-pointer rounded-lg border-2 border-dashed border-border p-8 text-center transition-colors hover:border-primary/60 hover:bg-primary/5 focus-within:border-primary"
+                    >
+                      <Upload className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
+                      <p className="text-sm font-medium">{csvFile ? csvFile.name : "Drop a CSV file here, or click to choose"}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {csvFile ? `${(csvFile.size / 1024).toFixed(1)} KB` : `Up to ${MAX_IMPORT_ROWS} rows, 1 MB maximum`}
+                      </p>
+                      <input
+                        id="fir-csv"
+                        type="file"
+                        accept=".csv,text/csv"
+                        className="sr-only"
+                        onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Required columns: incidentType, incidentDate (YYYY-MM-DD), location, complainantName.{" "}
+                      <button type="button" onClick={downloadTemplate} className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                        <Download className="h-3 w-3" /> Download template
+                      </button>
+                    </p>
+                    {importing && (
+                      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" /> Importing row {importProgress}...
+                      </p>
+                    )}
+                    <div className="flex justify-end gap-2">
+                      <Button variant="outline" disabled={importing} onClick={() => { setIsUploadDialogOpen(false); resetImport() }}>
+                        Cancel
+                      </Button>
+                      <Button onClick={importCSV} disabled={!csvFile || importing}>
+                        {importing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Import
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
             </DialogContent>
           </Dialog>
@@ -540,20 +754,25 @@ export default function FIRManagement() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem className="gap-2">
+                            <DropdownMenuItem className="gap-2" onSelect={() => openFir(fir, "details")}>
                               <Eye className="h-4 w-4" /> View Details
                             </DropdownMenuItem>
-                            <DropdownMenuItem className="gap-2">
-                              <MapPin className="h-4 w-4" /> View on Map
+                            {fir.latitude != null && fir.longitude != null && (
+                              <DropdownMenuItem className="gap-2" asChild>
+                                <a
+                                  href={`https://www.openstreetmap.org/?mlat=${fir.latitude}&mlon=${fir.longitude}#map=17/${fir.latitude}/${fir.longitude}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  <MapPin className="h-4 w-4" /> View on Map
+                                </a>
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem className="gap-2" onSelect={() => openFir(fir, "assign")}>
+                              <UserPlus className="h-4 w-4" /> {fir.assignedToId ? "Reassign Officer" : "Assign Officer"}
                             </DropdownMenuItem>
-                            <DropdownMenuItem className="gap-2">
-                              <UserPlus className="h-4 w-4" /> Assign Officer
-                            </DropdownMenuItem>
-                            <DropdownMenuItem className="gap-2">
-                              <Pencil className="h-4 w-4" /> Edit
-                            </DropdownMenuItem>
-                            <DropdownMenuItem className="gap-2 text-destructive">
-                              <Trash2 className="h-4 w-4" /> Delete
+                            <DropdownMenuItem className="gap-2" onSelect={() => openFir(fir, "status")}>
+                              <Pencil className="h-4 w-4" /> Update Status
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -566,6 +785,120 @@ export default function FIRManagement() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog open={!!firDialog} onOpenChange={(o) => { if (!o && !dialogBusy) setFirDialog(null) }}>
+        {firDialog && (
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="flex flex-wrap items-center gap-2">
+                <span className="font-mono">{firDialog.fir.firNumber}</span>
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium">{getStatusDisplay(firDialog.fir.status)}</span>
+              </DialogTitle>
+              <DialogDescription>
+                {firDialog.mode === "assign" ? "Assign an investigating officer." : firDialog.mode === "status" ? "Update the investigation status." : `${firDialog.fir.incidentType} · ${firDialog.fir.location}`}
+              </DialogDescription>
+            </DialogHeader>
+
+            {firDialog.mode === "details" && (
+              <div className="space-y-4 text-sm">
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+                  <div><dt className="text-xs text-muted-foreground">Incident date</dt><dd className="font-medium">{new Date(firDialog.fir.incidentDate).toLocaleDateString("en-IN")}{firDialog.fir.incidentTime ? ` ${firDialog.fir.incidentTime}` : ""}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Zone</dt><dd className="font-medium">{firDialog.fir.zone?.name ?? "Not linked"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Complainant</dt><dd className="font-medium">{firDialog.fir.complainantName}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Contact</dt><dd className="font-medium break-all">{[firDialog.fir.complainantPhone, firDialog.fir.complainantEmail].filter(Boolean).join(" · ") || "Not given"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Accused</dt><dd className="font-medium">{firDialog.fir.accusedName || "Unknown"}</dd></div>
+                  <div><dt className="text-xs text-muted-foreground">Investigating officer</dt><dd className="font-medium">{firDialog.fir.assignedTo?.name || officerName(firDialog.fir.assignedToId) || "Unassigned"}</dd></div>
+                </dl>
+                {firDialog.fir.description && (
+                  <div><p className="text-xs text-muted-foreground">Description</p><p className="mt-1 whitespace-pre-wrap">{firDialog.fir.description}</p></div>
+                )}
+                {firDialog.fir.investigationNotes && (
+                  <div><p className="text-xs text-muted-foreground">Investigation notes</p><p className="mt-1 whitespace-pre-wrap">{firDialog.fir.investigationNotes}</p></div>
+                )}
+                {firDialog.fir.closureReason && (
+                  <div><p className="text-xs text-muted-foreground">Closure reason</p><p className="mt-1 whitespace-pre-wrap">{firDialog.fir.closureReason}</p></div>
+                )}
+                {!!firDialog.fir.evidence?.length && (
+                  <div>
+                    <p className="text-xs text-muted-foreground">Evidence</p>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {firDialog.fir.evidence.map((e, i) => (
+                        <a key={i} href={e.image} target="_blank" rel="noopener noreferrer" download={e.name || `evidence-${i + 1}.jpg`}
+                          className="block overflow-hidden rounded-lg border border-border">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={e.image} alt={e.name || `Evidence ${i + 1}`} className="aspect-square w-full object-cover" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {firDialog.fir.latitude != null && firDialog.fir.longitude != null && (
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${firDialog.fir.latitude}&mlon=${firDialog.fir.longitude}#map=17/${firDialog.fir.latitude}/${firDialog.fir.longitude}`}
+                    target="_blank" rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
+                  >
+                    <ExternalLink className="h-4 w-4" /> Open location in OpenStreetMap
+                  </a>
+                )}
+              </div>
+            )}
+
+            {firDialog.mode === "assign" && (
+              <div className="space-y-2">
+                <Label>Investigating officer</Label>
+                <Select value={dialogOfficer} onValueChange={setDialogOfficer}>
+                  <SelectTrigger><SelectValue placeholder="Select officer" /></SelectTrigger>
+                  <SelectContent>
+                    {officers.map((o) => <SelectItem key={o.id} value={o.id}>{o.name || o.email}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                {officers.length === 0 && <p className="text-xs text-muted-foreground">No officers available.</p>}
+              </div>
+            )}
+
+            {firDialog.mode === "status" && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label>Status</Label>
+                  <Select value={dialogStatus} onValueChange={setDialogStatus}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {FIR_STATUSES.map((st) => <SelectItem key={st} value={st}>{getStatusDisplay(st)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="fir-notes">Investigation notes</Label>
+                  <Textarea id="fir-notes" rows={4} maxLength={5000} value={dialogNotes} onChange={(e) => setDialogNotes(e.target.value)} placeholder="Progress, statements recorded, next steps..." />
+                </div>
+                {dialogStatus === "CLOSED" && (
+                  <div className="space-y-2">
+                    <Label htmlFor="fir-reason">Closure reason *</Label>
+                    <Input id="fir-reason" maxLength={500} value={dialogReason} onChange={(e) => setDialogReason(e.target.value)} placeholder="Charge sheet filed, accused arrested..." />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <DialogFooter className="gap-2 sm:gap-0">
+              {firDialog.mode === "details" ? (
+                <>
+                  <Button variant="outline" onClick={() => openFir(firDialog.fir, "assign")}><UserPlus className="mr-2 h-4 w-4" /> Assign</Button>
+                  <Button onClick={() => openFir(firDialog.fir, "status")}><Pencil className="mr-2 h-4 w-4" /> Update status</Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="outline" disabled={dialogBusy} onClick={() => setFirDialog(null)}>Cancel</Button>
+                  <Button disabled={dialogBusy} onClick={saveFirDialog}>
+                    {dialogBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save
+                  </Button>
+                </>
+              )}
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   )
 }

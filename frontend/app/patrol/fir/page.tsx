@@ -2,8 +2,8 @@
 
 import React from "react"
 
-import { useEffect, useState } from "react"
-import { firsAPI } from "@/lib/api"
+import { useEffect, useRef, useState } from "react"
+import { errorMessage, firsAPI } from "@/lib/api"
 import { 
   FileText, 
   MapPin, 
@@ -11,7 +11,10 @@ import {
   Send,
   Save,
   Navigation,
-  CheckCircle
+  CheckCircle,
+  ImagePlus,
+  Loader2,
+  X,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -58,6 +61,41 @@ const EMPTY_FORM: FieldFIRForm = {
 }
 
 const DRAFT_KEY = "janrakshai.fieldFirDraft"
+const MAX_PHOTOS = 3
+const MAX_DATA_URL = 540_000 // backend limit is 550,000 characters per image
+
+interface EvidencePhoto {
+  name: string
+  image: string
+}
+
+/** Downscale a photo to a JPEG data URL small enough to send with the FIR. */
+async function compressPhoto(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new Error(`${file.name} is not an image.`)
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error(`Could not read ${file.name}. Try a JPEG or PNG photo.`))
+      el.src = url
+    })
+    for (const [max, quality] of [[1280, 0.8], [1024, 0.72], [800, 0.65], [640, 0.6]] as const) {
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight))
+      const canvas = document.createElement("canvas")
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("Image processing is not supported on this device.")
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+      const data = canvas.toDataURL("image/jpeg", quality)
+      if (data.length <= MAX_DATA_URL) return data
+    }
+    throw new Error(`${file.name} is too large even after compression.`)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
 
 function nowDateTime() {
   const now = new Date()
@@ -76,6 +114,10 @@ export default function FieldFIR() {
   const [submittedNumber, setSubmittedNumber] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [photos, setPhotos] = useState<EvidencePhoto[]>([])
+  const [processing, setProcessing] = useState(false)
+  const cameraInput = useRef<HTMLInputElement>(null)
+  const galleryInput = useRef<HTMLInputElement>(null)
   const isSubmitted = submittedNumber !== null
   const location = form.location
 
@@ -121,6 +163,31 @@ export default function FieldFIR() {
     )
   }
 
+  const addPhotos = async (list: FileList | null) => {
+    if (!list?.length) return
+    const room = MAX_PHOTOS - photos.length
+    if (room <= 0) {
+      setError(`You can attach up to ${MAX_PHOTOS} photos.`)
+      return
+    }
+    const files = Array.from(list).slice(0, room)
+    setProcessing(true)
+    setError(null)
+    const added: EvidencePhoto[] = []
+    for (const file of files) {
+      try {
+        const image = await compressPhoto(file)
+        const base = (file.name || "photo").replace(/\.[^.]+$/, "").slice(0, 80) || "photo"
+        added.push({ name: `${base}.jpg`, image })
+      } catch (err) {
+        setError(errorMessage(err))
+      }
+    }
+    setPhotos((p) => [...p, ...added].slice(0, MAX_PHOTOS))
+    if (list.length > room) setNotice(`Only ${MAX_PHOTOS} photos can be attached; extra photos were skipped.`)
+    setProcessing(false)
+  }
+
   const handleSaveDraft = () => {
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify(form))
@@ -150,6 +217,7 @@ export default function FieldFIR() {
         description: form.description,
         complainantName: form.complainantName,
         accusedDescription: form.parties || undefined,
+        evidence: photos.length ? photos : undefined,
       })
       try {
         localStorage.removeItem(DRAFT_KEY)
@@ -158,7 +226,7 @@ export default function FieldFIR() {
       }
       setSubmittedNumber(fir.firNumber)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to submit the FIR. Please try again.")
+      setError(errorMessage(err, "Failed to submit the FIR. Please try again."))
     } finally {
       setIsSubmitting(false)
     }
@@ -167,6 +235,7 @@ export default function FieldFIR() {
   const resetForm = () => {
     setForm({ ...EMPTY_FORM, ...nowDateTime() })
     setCoords(null)
+    setPhotos([])
     setSubmittedNumber(null)
   }
 
@@ -328,20 +397,48 @@ export default function FieldFIR() {
             {/* Media Upload */}
             <div className="space-y-2">
               <Label>Attach Evidence (optional)</Label>
-              <div className="border-2 border-dashed border-border rounded-lg p-6 text-center">
-                <Camera className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-                <p className="text-sm text-muted-foreground mb-2">
-                  Take a photo or upload from gallery
-                </p>
+              <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1}
+                aria-hidden="true" onChange={(e) => { addPhotos(e.target.files); e.target.value = "" }} />
+              <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple className="sr-only" tabIndex={-1}
+                aria-hidden="true" onChange={(e) => { addPhotos(e.target.files); e.target.value = "" }} />
+              <div className="border-2 border-dashed border-border rounded-lg p-4 text-center">
+                {photos.length > 0 ? (
+                  <div className="mb-3 grid grid-cols-3 gap-2">
+                    {photos.map((p, i) => (
+                      <div key={i} className="relative overflow-hidden rounded-lg border border-border">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={p.image} alt={`Evidence photo ${i + 1}`} className="aspect-square w-full object-cover" />
+                        <button type="button" aria-label={`Remove photo ${i + 1}`}
+                          onClick={() => setPhotos((list) => list.filter((_, j) => j !== i))}
+                          className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    <Camera className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+                    <p className="text-sm text-muted-foreground mb-2">
+                      Take a photo or choose from the gallery (up to {MAX_PHOTOS})
+                    </p>
+                  </>
+                )}
                 <div className="flex justify-center gap-2">
-                  <Button type="button" variant="outline" size="sm">
+                  <Button type="button" variant="outline" size="sm" disabled={processing || photos.length >= MAX_PHOTOS}
+                    onClick={() => cameraInput.current?.click()}>
                     <Camera className="h-4 w-4 mr-2" />
                     Camera
                   </Button>
-                  <Button type="button" variant="outline" size="sm">
-                    Upload
+                  <Button type="button" variant="outline" size="sm" disabled={processing || photos.length >= MAX_PHOTOS}
+                    onClick={() => galleryInput.current?.click()}>
+                    {processing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ImagePlus className="h-4 w-4 mr-2" />}
+                    {processing ? "Processing..." : "Gallery"}
                   </Button>
                 </div>
+                {photos.length > 0 && (
+                  <p className="mt-2 text-xs text-muted-foreground">{photos.length}/{MAX_PHOTOS} photos attached</p>
+                )}
               </div>
             </div>
 
@@ -358,7 +455,7 @@ export default function FieldFIR() {
                 <Save className="h-4 w-4" />
                 Save Draft
               </Button>
-              <Button type="submit" className="flex-1 gap-2" disabled={isSubmitting}>
+              <Button type="submit" className="flex-1 gap-2" disabled={isSubmitting || processing}>
                 <Send className="h-4 w-4" />
                 {isSubmitting ? "Submitting..." : "Submit FIR"}
               </Button>
