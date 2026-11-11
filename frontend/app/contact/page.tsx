@@ -14,6 +14,7 @@ import {
   AlertCircle,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { publicAPI } from "@/lib/api"
 
 /* ─── Navbar ───────────────────────────────────────────────────────────────── */
 function Navbar() {
@@ -73,12 +74,7 @@ export default function ContactPage() {
     e.preventDefault()
     setStatus("sending")
     try {
-      const res = await fetch("http://localhost:8000/api/public/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      })
-      if (!res.ok) throw new Error("Failed")
+      await publicAPI.submitContact({ ...form, phone: form.phone || undefined })
       setStatus("success")
       setForm({ name: "", email: "", subject: "", message: "", phone: "" })
     } catch {

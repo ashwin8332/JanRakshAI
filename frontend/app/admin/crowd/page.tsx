@@ -82,7 +82,7 @@ export default function CrowdMonitoringPage() {
   const [stats, setStats] = useState<CrowdStats | null>(null)
   const [alerts, setAlerts] = useState<ZoneCrowd[]>([])
   const [loading, setLoading] = useState(true)
-  const [lastRefresh, setLastRefresh] = useState<Date>(new Date())
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [selectedZone, setSelectedZone] = useState<ZoneCrowd | null>(null)
   const [forecast, setForecast] = useState<any[]>([])
   const [forecastLoading, setForecastLoading] = useState(false)
@@ -142,7 +142,7 @@ export default function CrowdMonitoringPage() {
         <div className="flex items-center gap-3">
           <span className="text-xs text-white/30 flex items-center gap-1">
             <Clock className="h-3.5 w-3.5" />
-            Refreshed {lastRefresh.toLocaleTimeString()}
+            {lastRefresh ? `Refreshed ${lastRefresh.toLocaleTimeString()}` : "Loading…"}
           </span>
           <Button
             onClick={fetchAll}

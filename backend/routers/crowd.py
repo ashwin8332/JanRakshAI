@@ -10,10 +10,11 @@ from sqlalchemy import func, desc
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 from datetime import datetime, date, timedelta
-import numpy as np
-import math
+import random
+import zlib
 
 from database import get_db
+from utils import local_now
 from models import Zone, CrowdReading, CrowdPrediction
 from sqlalchemy import or_ as sql_or
 
@@ -82,7 +83,7 @@ class CrowdDensityEngine:
         holiday_mult = 1.3 if is_holiday else 1.0
 
         # Weather impact
-        weather_mult = {"clear": 1.0, "cloudy": 0.95, "rain": 0.7, "storm": 0.4, "fog": 0.8}.get(weather, 1.0)
+        weather_mult = {"clear": 1.0, "cloudy": 0.95, "rain": 0.7, "storm": 0.4, "fog": 0.8, "heatwave": 0.85}.get(weather, 1.0)
 
         # Seasonal factor
         season_mult = {1:0.9,2:0.9,3:1.0,4:1.0,5:1.05,6:0.95,7:0.9,8:0.9,9:0.95,10:1.1,11:1.15,12:1.2}.get(month,1.0)
@@ -94,8 +95,9 @@ class CrowdDensityEngine:
             (0.5 + pop_factor * 0.5)
         )
 
-        # Add controlled randomness for realism
-        noise = np.random.normal(0, modifiers["variability"] * 0.1)
+        # Controlled, deterministic variation (stable across requests for the same zone/time)
+        seed_key = f"{zone.get('id', '')}|{zone_type}|{hour}|{day_of_week}|{month}"
+        noise = random.Random(zlib.crc32(seed_key.encode())).gauss(0, modifiers["variability"] * 0.1)
         density = max(0.0, min(1.0, density + noise))
 
         # Estimate absolute count based on zone population density
@@ -163,10 +165,10 @@ crowd_engine = CrowdDensityEngine()
 def get_current_crowd_all_zones(db: Session = Depends(get_db)):
     """Get current predicted crowd density for all zones"""
     zones = db.query(Zone).order_by(Zone.risk_base.desc()).all()
-    now = datetime.utcnow()
+    now = local_now()
     results = []
     for z in zones:
-        zd = {"type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
+        zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
         coords = z.coords or []
         center_lat = sum(c[0] for c in coords) / len(coords) if coords else 19.08
@@ -192,8 +194,8 @@ def get_zone_forecast(zone_id: str, date_str: Optional[str] = None, db: Session 
     zone = _get_zone(db, zone_id)
     if not zone:
         raise HTTPException(status_code=404, detail="Zone not found")
-    target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else date.today()
-    zd = {"type": zone.type, "crowdBase": zone.crowd_base, "popDensity": zone.pop_density}
+    target_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else local_now().date()
+    zd = {"id": zone.id, "type": zone.type, "crowdBase": zone.crowd_base, "popDensity": zone.pop_density}
     forecast = crowd_engine.get_24h_forecast(zd, target_date)
     return {
         "zoneId": zone.id,
@@ -207,8 +209,11 @@ def get_zone_forecast(zone_id: str, date_str: Optional[str] = None, db: Session 
 @router.get("/zone/{zone_id}/history")
 def get_zone_crowd_history(zone_id: str, days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db)):
     """Get historical crowd readings for a zone"""
+    zone = _get_zone(db, zone_id)
+    if not zone:
+        raise HTTPException(status_code=404, detail="Zone not found")
     readings = db.query(CrowdReading).filter(
-        CrowdReading.zone_id == zone_id
+        CrowdReading.zone_id == zone.id
     ).order_by(CrowdReading.timestamp.desc()).limit(days * 24).all()
     return [r.to_dict() for r in readings]
 
@@ -241,10 +246,10 @@ def submit_crowd_reading(
 def get_crowd_heatmap(db: Session = Depends(get_db)):
     """Get crowd density heatmap data for map visualization"""
     zones = db.query(Zone).all()
-    now = datetime.utcnow()
+    now = local_now()
     points = []
     for z in zones:
-        zd = {"type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
+        zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
         coords = z.coords or []
         for c in coords:
@@ -261,11 +266,11 @@ def get_crowd_heatmap(db: Session = Depends(get_db)):
 def get_crowd_stats(db: Session = Depends(get_db)):
     """Get overall crowd density statistics"""
     zones = db.query(Zone).all()
-    now = datetime.utcnow()
+    now = local_now()
     densities = []
     risk_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
     for z in zones:
-        zd = {"type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
+        zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
         densities.append(pred["density"])
         risk_counts[pred["riskLevel"]] += 1
@@ -284,10 +289,10 @@ def get_crowd_stats(db: Session = Depends(get_db)):
 def get_crowd_alerts(db: Session = Depends(get_db)):
     """Get zones with critical or high crowd density"""
     zones = db.query(Zone).all()
-    now = datetime.utcnow()
+    now = local_now()
     alerts = []
     for z in zones:
-        zd = {"type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
+        zd = {"id": z.id, "type": z.type, "crowdBase": z.crowd_base, "popDensity": z.pop_density}
         pred = crowd_engine.predict_density(zd, now.hour, now.weekday(), now.month)
         if pred["riskLevel"] in ["CRITICAL", "HIGH"]:
             coords = z.coords or []

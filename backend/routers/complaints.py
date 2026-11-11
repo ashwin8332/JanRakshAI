@@ -8,16 +8,21 @@ from typing import Optional
 from datetime import datetime
 
 from database import get_db
-from models import Complaint, ComplaintStatus, ComplaintPriority
+from models import Complaint, ComplaintStatus, ComplaintPriority, Zone
+from utils import next_sequence, require_officer
 
 router = APIRouter(prefix="/api/complaints", tags=["complaints"])
 
-_complaint_counter = 0
-
-
 def _next_complaint_number(db: Session) -> str:
-    count = db.query(func.count(Complaint.id)).scalar() or 0
-    return f"CMP-{str(count + 1).zfill(5)}"
+    return next_sequence(db, Complaint.complaint_number, "CMP")
+
+
+def _resolve_zone(db: Session, zone_id: Optional[str]) -> Optional[str]:
+    if not zone_id:
+        return None
+    from sqlalchemy import or_
+    zone = db.query(Zone).filter(or_(Zone.id == zone_id, Zone.zone_id == zone_id)).first()
+    return zone.id if zone else None
 
 
 class ComplaintCreate(BaseModel):
@@ -40,7 +45,7 @@ class ComplaintUpdate(BaseModel):
     handlerId: Optional[str] = None
 
 
-@router.get("/")
+@router.get("")
 def get_complaints(
     status: Optional[str] = None,
     priority: Optional[str] = None,
@@ -81,7 +86,7 @@ def get_complaint(complaint_id: str, db: Session = Depends(get_db)):
     return c.to_dict()
 
 
-@router.post("/")
+@router.post("")
 def create_complaint(data: ComplaintCreate, db: Session = Depends(get_db)):
     complaint = Complaint(
         complaint_number=_next_complaint_number(db),
@@ -95,7 +100,7 @@ def create_complaint(data: ComplaintCreate, db: Session = Depends(get_db)):
         reporter_phone=data.reporterPhone,
         reporter_email=data.reporterEmail,
         is_anonymous=data.isAnonymous or False,
-        zone_id=data.zoneId,
+        zone_id=_resolve_zone(db, data.zoneId),
     )
     db.add(complaint)
     db.commit()
@@ -113,6 +118,7 @@ def update_complaint(complaint_id: str, data: ComplaintUpdate, db: Session = Dep
     if data.priority:
         c.priority = data.priority.upper()
     if data.handlerId:
+        require_officer(db, data.handlerId)
         c.handler_id = data.handlerId
     c.updated_at = datetime.utcnow()
     db.commit()
@@ -137,6 +143,7 @@ def escalate_complaint(complaint_id: str, officer_id: str, db: Session = Depends
     c = db.query(Complaint).filter(Complaint.id == complaint_id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Complaint not found")
+    require_officer(db, officer_id)
     c.handler_id = officer_id
     c.status = ComplaintStatus.INVESTIGATING.value
     c.priority = ComplaintPriority.HIGH.value

@@ -2,7 +2,8 @@
 
 import React from "react"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { firsAPI } from "@/lib/api"
 import { 
   FileText, 
   MapPin, 
@@ -36,23 +37,137 @@ const crimeTypes = [
   "Other"
 ]
 
+interface FieldFIRForm {
+  incidentType: string
+  location: string
+  date: string
+  time: string
+  description: string
+  complainantName: string
+  parties: string
+}
+
+const EMPTY_FORM: FieldFIRForm = {
+  incidentType: "",
+  location: "",
+  date: "",
+  time: "",
+  description: "",
+  complainantName: "",
+  parties: "",
+}
+
+const DRAFT_KEY = "janrakshai.fieldFirDraft"
+
+function nowDateTime() {
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return {
+    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+  }
+}
+
 export default function FieldFIR() {
-  const [isSubmitted, setIsSubmitted] = useState(false)
-  const [location, setLocation] = useState("")
+  const [form, setForm] = useState<FieldFIRForm>(EMPTY_FORM)
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null)
   const [isGettingLocation, setIsGettingLocation] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submittedNumber, setSubmittedNumber] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const isSubmitted = submittedNumber !== null
+  const location = form.location
+
+  // Initialise date/time on the client (the page is statically prerendered)
+  // and restore a saved draft if there is one.
+  useEffect(() => {
+    let draft: Partial<FieldFIRForm> = {}
+    try {
+      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "{}")
+    } catch {
+      draft = {}
+    }
+    setForm({ ...EMPTY_FORM, ...nowDateTime(), ...draft })
+  }, [])
+
+  const update = (key: keyof FieldFIRForm) => (value: string) =>
+    setForm(prev => ({ ...prev, [key]: value }))
+
+  const setLocation = update("location")
 
   const handleGetLocation = () => {
+    if (!("geolocation" in navigator)) {
+      setError("GPS is not available on this device. Please enter the location manually.")
+      return
+    }
     setIsGettingLocation(true)
-    // Simulate GPS fetch
-    setTimeout(() => {
-      setLocation("28.6139° N, 77.2090° E - Sector 7, Industrial Area")
-      setIsGettingLocation(false)
-    }, 1000)
+    setError(null)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords
+        setCoords({ lat: latitude, lng: longitude })
+        setForm(prev => ({
+          ...prev,
+          location: prev.location || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+        }))
+        setIsGettingLocation(false)
+      },
+      () => {
+        setError("Could not get your location. Please allow location access or enter it manually.")
+        setIsGettingLocation(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    )
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSaveDraft = () => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(form))
+      setNotice("Draft saved on this device.")
+    } catch {
+      setNotice("Could not save the draft on this device.")
+    }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setIsSubmitted(true)
+    if (!form.incidentType) {
+      setError("Please select an incident type.")
+      return
+    }
+    setIsSubmitting(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const fir = await firsAPI.create({
+        incidentType: form.incidentType,
+        incidentDate: form.date,
+        incidentTime: form.time,
+        location: form.location,
+        latitude: coords?.lat,
+        longitude: coords?.lng,
+        description: form.description,
+        complainantName: form.complainantName,
+        accusedDescription: form.parties || undefined,
+      })
+      try {
+        localStorage.removeItem(DRAFT_KEY)
+      } catch {
+        // ignore storage errors
+      }
+      setSubmittedNumber(fir.firNumber)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to submit the FIR. Please try again.")
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const resetForm = () => {
+    setForm({ ...EMPTY_FORM, ...nowDateTime() })
+    setCoords(null)
+    setSubmittedNumber(null)
   }
 
   if (isSubmitted) {
@@ -64,11 +179,11 @@ export default function FieldFIR() {
               <CheckCircle className="h-8 w-8 text-success" />
             </div>
             <h2 className="text-xl font-semibold text-foreground">FIR Submitted Successfully</h2>
-            <p className="text-muted-foreground mt-2">Reference: FIR-2024-089</p>
+            <p className="text-muted-foreground mt-2">Reference: {submittedNumber}</p>
             <p className="text-sm text-muted-foreground mt-1">
               The report has been sent to the Command Center
             </p>
-            <Button onClick={() => setIsSubmitted(false)} className="mt-6">
+            <Button onClick={resetForm} className="mt-6">
               File Another Report
             </Button>
           </CardContent>
@@ -104,7 +219,7 @@ export default function FieldFIR() {
             {/* Crime Type */}
             <div className="space-y-2">
               <Label htmlFor="crimeType">Incident Type *</Label>
-              <Select required>
+              <Select value={form.incidentType} onValueChange={update("incidentType")}>
                 <SelectTrigger id="crimeType">
                   <SelectValue placeholder="Select incident type" />
                 </SelectTrigger>
@@ -142,10 +257,10 @@ export default function FieldFIR() {
                   {isGettingLocation ? "Getting..." : "GPS"}
                 </Button>
               </div>
-              {location && (
+              {coords && (
                 <p className="text-xs text-success flex items-center gap-1">
                   <CheckCircle className="h-3 w-3" />
-                  Location captured
+                  GPS location captured
                 </p>
               )}
             </div>
@@ -157,7 +272,8 @@ export default function FieldFIR() {
                 <Input 
                   id="date" 
                   type="date" 
-                  defaultValue={new Date().toISOString().split('T')[0]}
+                  value={form.date}
+                  onChange={(e) => update("date")(e.target.value)}
                   required 
                 />
               </div>
@@ -166,7 +282,8 @@ export default function FieldFIR() {
                 <Input 
                   id="time" 
                   type="time" 
-                  defaultValue={new Date().toTimeString().slice(0, 5)}
+                  value={form.time}
+                  onChange={(e) => update("time")(e.target.value)}
                   required 
                 />
               </div>
@@ -179,6 +296,20 @@ export default function FieldFIR() {
                 id="description"
                 className="w-full min-h-[120px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 placeholder="Detailed description of the incident..."
+                value={form.description}
+                onChange={(e) => update("description")(e.target.value)}
+                required
+              />
+            </div>
+
+            {/* Complainant */}
+            <div className="space-y-2">
+              <Label htmlFor="complainant">Complainant Name *</Label>
+              <Input
+                id="complainant"
+                placeholder="Person reporting the incident"
+                value={form.complainantName}
+                onChange={(e) => update("complainantName")(e.target.value)}
                 required
               />
             </div>
@@ -189,6 +320,8 @@ export default function FieldFIR() {
               <Input 
                 id="parties" 
                 placeholder="Names or descriptions of people involved"
+                value={form.parties}
+                onChange={(e) => update("parties")(e.target.value)}
               />
             </div>
 
@@ -212,15 +345,22 @@ export default function FieldFIR() {
               </div>
             </div>
 
+            {error && (
+              <p role="alert" className="text-sm text-destructive">{error}</p>
+            )}
+            {notice && !error && (
+              <p role="status" className="text-sm text-muted-foreground">{notice}</p>
+            )}
+
             {/* Actions */}
             <div className="flex gap-3 pt-4">
-              <Button type="button" variant="outline" className="flex-1 gap-2 bg-transparent">
+              <Button type="button" variant="outline" className="flex-1 gap-2 bg-transparent" onClick={handleSaveDraft}>
                 <Save className="h-4 w-4" />
                 Save Draft
               </Button>
-              <Button type="submit" className="flex-1 gap-2">
+              <Button type="submit" className="flex-1 gap-2" disabled={isSubmitting}>
                 <Send className="h-4 w-4" />
-                Submit FIR
+                {isSubmitting ? "Submitting..." : "Submit FIR"}
               </Button>
             </div>
           </form>

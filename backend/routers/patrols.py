@@ -8,6 +8,7 @@ from datetime import datetime
 
 from database import get_db
 from models import Patrol, PoliceOfficer, Zone, PatrolStatus
+from utils import next_sequence, parse_datetime, require_officer
 
 router = APIRouter(prefix="/api/patrols", tags=["patrols"])
 
@@ -36,7 +37,7 @@ class LocationUpdate(BaseModel):
     longitude: float
 
 
-@router.get("/")
+@router.get("")
 def get_patrols(status: Optional[str] = None, db: Session = Depends(get_db)):
     q = db.query(Patrol).options(
         joinedload(Patrol.zone),
@@ -71,31 +72,32 @@ def get_patrol(patrol_id: str, db: Session = Depends(get_db)):
     return patrol.to_dict()
 
 
-@router.post("/")
+@router.post("")
 def create_patrol(data: PatrolCreate, db: Session = Depends(get_db)):
     # Auto-generate patrol number if not provided
     if data.patrolNumber:
         patrol_number = data.patrolNumber
     else:
-        count = db.query(Patrol).count()
-        patrol_number = f"PTL-{count + 1:05d}"
+        patrol_number = next_sequence(db, Patrol.patrol_number, "PTL")
 
     # Resolve zoneId – support both UUID and zone_id string
     zone_db_id = data.zoneId
     if zone_db_id:
         from sqlalchemy import or_
-        from models import Zone
         zone = db.query(Zone).filter(
             or_(Zone.id == zone_db_id, Zone.zone_id == zone_db_id)
         ).first()
         zone_db_id = zone.id if zone else None
 
+    if data.patrolNumber and db.query(Patrol).filter(Patrol.patrol_number == data.patrolNumber).first():
+        raise HTTPException(status_code=400, detail="Patrol number already exists")
+    require_officer(db, data.leadOfficerId)
     patrol = Patrol(
         patrol_number=patrol_number,
         zone_id=zone_db_id,
         lead_officer_id=data.leadOfficerId,
-        scheduled_start=datetime.fromisoformat(data.scheduledStart) if data.scheduledStart else None,
-        scheduled_end=datetime.fromisoformat(data.scheduledEnd) if data.scheduledEnd else None,
+        scheduled_start=parse_datetime(data.scheduledStart, "scheduledStart"),
+        scheduled_end=parse_datetime(data.scheduledEnd, "scheduledEnd"),
         route_data=data.routeData or ({"patrolType": data.patrolType} if data.patrolType else None),
         checkpoints=data.checkpoints,
         total_checkpoints=data.totalCheckpoints or 0,
@@ -105,7 +107,6 @@ def create_patrol(data: PatrolCreate, db: Session = Depends(get_db)):
 
     # Assign officers if provided
     if data.officerIds:
-        from models import PoliceOfficer
         for oid in data.officerIds:
             officer = db.query(PoliceOfficer).filter(PoliceOfficer.id == oid).first()
             if officer and officer not in patrol.officers:

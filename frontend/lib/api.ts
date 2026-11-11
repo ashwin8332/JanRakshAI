@@ -1,18 +1,43 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// Same-origin by default: Next.js proxies /api/* to the backend (see next.config.mjs).
+// Set NEXT_PUBLIC_API_URL only if the browser should call the backend directly.
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+
+export class APIError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "APIError";
+    this.status = status;
+  }
+}
 
 async function fetchAPI(endpoint: string, options: RequestInit = {}) {
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  });
-  
-  if (!res.ok) {
-    throw new Error(`API error: ${res.status}`);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new APIError("Unable to reach the JanRakshAI API. Please check your connection.", 0);
   }
-  
+
+  if (!res.ok) {
+    let message = `API error: ${res.status}`;
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") message = body.detail;
+      else if (Array.isArray(body?.detail) && body.detail[0]?.msg) message = body.detail[0].msg;
+    } catch {
+      // non-JSON error body
+    }
+    throw new APIError(message, res.status);
+  }
+
+  if (res.status === 204) return null;
   return res.json();
 }
 
@@ -27,7 +52,7 @@ export const zonesAPI = {
 
 // Patrols
 export const patrolsAPI = {
-  getAll: (status?: string) => fetchAPI(`/api/patrols${status ? `?status=${status}` : ""}`),
+  getAll: (status?: string) => fetchAPI(`/api/patrols${status ? `?status=${encodeURIComponent(status)}` : ""}`),
   getActive: () => fetchAPI("/api/patrols/active"),
   getById: (id: string) => fetchAPI(`/api/patrols/${id}`),
   create: (data: any) => fetchAPI("/api/patrols", { method: "POST", body: JSON.stringify(data) }),
@@ -55,7 +80,7 @@ export const complaintsAPI = {
   resolve: (id: string, resolution: string) => 
     fetchAPI(`/api/complaints/${id}/resolve?resolution=${encodeURIComponent(resolution)}`, { method: "POST" }),
   escalate: (id: string, officerId: string) => 
-    fetchAPI(`/api/complaints/${id}/escalate?officer_id=${officerId}`, { method: "POST" }),
+    fetchAPI(`/api/complaints/${id}/escalate?officer_id=${encodeURIComponent(officerId)}`, { method: "POST" }),
 };
 
 // FIRs
@@ -72,7 +97,7 @@ export const firsAPI = {
   create: (data: any) => fetchAPI("/api/firs", { method: "POST", body: JSON.stringify(data) }),
   update: (id: string, data: any) => fetchAPI(`/api/firs/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   assign: (id: string, officerId: string) => 
-    fetchAPI(`/api/firs/${id}/assign?officer_id=${officerId}`, { method: "POST" }),
+    fetchAPI(`/api/firs/${id}/assign?officer_id=${encodeURIComponent(officerId)}`, { method: "POST" }),
 };
 
 // Alerts
@@ -88,7 +113,7 @@ export const alertsAPI = {
   getCounts: () => fetchAPI("/api/alerts/count"),
   create: (data: any) => fetchAPI("/api/alerts", { method: "POST", body: JSON.stringify(data) }),
   acknowledge: (id: string, officerId?: string) => 
-    fetchAPI(`/api/alerts/${id}/acknowledge${officerId ? `?officer_id=${officerId}` : ""}`, { method: "POST" }),
+    fetchAPI(`/api/alerts/${id}/acknowledge${officerId ? `?officer_id=${encodeURIComponent(officerId)}` : ""}`, { method: "POST" }),
   acknowledgeAll: () => fetchAPI("/api/alerts/acknowledge-all", { method: "POST" }),
   createEmergency: (message: string, patrolId?: string, zoneId?: string) => {
     const params = new URLSearchParams({ message });
@@ -139,10 +164,7 @@ export const predictionsAPI = {
   // Get 24-hour timeline for a specific zone
   getZoneTimeline: (zoneId: string, date?: string) =>
     fetchAPI(`/api/predictions/zone/${zoneId}/timeline${date ? `?date_str=${date}` : ""}`),
-  
-  // Compare model predictions
-  compareModels: (zoneId: string, date: string, hour: number = 12) =>
-    fetchAPI(`/api/predictions/compare-models?zone_id=${zoneId}&date_str=${date}&hour=${hour}`),
+
   
   // Get prediction engine stats
   getStats: () => fetchAPI("/api/predictions/stats"),

@@ -1,5 +1,5 @@
 import React from "react"
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import Script from 'next/script'
 import { Analytics } from '@vercel/analytics/next'
@@ -8,26 +8,17 @@ import './globals.css'
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 export const metadata: Metadata = {
-  title: 'JanRakshAI - Police Command Center',
-  description: 'AI-Powered Crime Prediction & Patrol Management System',
-  generator: 'v0.app',
-  icons: {
-    icon: [
-      {
-        url: '/icon-light-32x32.png',
-        media: '(prefers-color-scheme: light)',
-      },
-      {
-        url: '/icon-dark-32x32.png',
-        media: '(prefers-color-scheme: dark)',
-      },
-      {
-        url: '/icon.svg',
-        type: 'image/svg+xml',
-      },
-    ],
-    apple: '/apple-icon.png',
+  title: {
+    default: "JanRakshAI - Police Command Center",
+    template: "%s | JanRakshAI",
   },
+  description: "AI-Powered Crime Prediction & Patrol Management System",
+  applicationName: "JanRakshAI",
+}
+
+export const viewport: Viewport = {
+  themeColor: "#0f172a",
+  colorScheme: "dark",
 }
 
 export default function RootLayout({
@@ -41,7 +32,8 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning className="dark">
       <body className={`${inter.variable} font-sans antialiased`}>
         {children}
-        <Analytics />
+        {/* Vercel Web Analytics – only injected on Vercel deployments */}
+        {process.env.VERCEL && <Analytics />}
         {apiKey && (
           <Script
             src={`https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=marker,visualization`}

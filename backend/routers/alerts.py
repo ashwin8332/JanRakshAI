@@ -9,6 +9,7 @@ from datetime import datetime
 
 from database import get_db
 from models import Alert, AlertType, ComplaintPriority
+from utils import require_officer
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
@@ -23,7 +24,7 @@ class AlertCreate(BaseModel):
     metadata: Optional[dict] = None
 
 
-@router.get("/")
+@router.get("")
 def get_alerts(
     acknowledged: Optional[bool] = None,
     type: Optional[str] = None,
@@ -55,7 +56,7 @@ def get_counts(db: Session = Depends(get_db)):
     return {"total": total, "unacknowledged": unacknowledged, "emergency": emergency}
 
 
-@router.post("/")
+@router.post("")
 def create_alert(data: AlertCreate, db: Session = Depends(get_db)):
     alert = Alert(
         type=data.type.upper(),
@@ -80,6 +81,7 @@ def acknowledge_alert(alert_id: str, officer_id: Optional[str] = None, db: Sessi
     alert.acknowledged = True
     alert.acknowledged_at = datetime.utcnow()
     if officer_id:
+        require_officer(db, officer_id)
         alert.acknowledged_by_id = officer_id
     db.commit()
     return alert.to_dict()

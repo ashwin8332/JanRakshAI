@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { publicAPI } from "@/lib/api"
 
 /* ─── Navbar ───────────────────────────────────────────────────────────────── */
 function Navbar() {
@@ -107,12 +108,7 @@ export default function RequestAccessPage() {
     setLoading(true)
     setError(null)
     try {
-      const res = await fetch("http://localhost:8000/api/public/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      })
-      if (!res.ok) throw new Error("Submission failed")
+      await publicAPI.submitAccessRequest({ ...form, phone: form.phone || undefined })
       setSubmitted(true)
     } catch {
       setError("Failed to submit. Please try again or email us directly.")
