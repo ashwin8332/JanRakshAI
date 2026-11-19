@@ -5,7 +5,7 @@
  *   and HTML pages are never cached, so nothing sensitive is stored offline
  *   and users always see fresh data.
  */
-const VERSION = "jr-v1";
+const VERSION = "janrakshai-v3";
 const STATIC_CACHE = `${VERSION}-static`;
 const OFFLINE_URL = "/offline.html";
 

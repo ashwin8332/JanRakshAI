@@ -1,10 +1,40 @@
 "use client"
 
 import React from "react"
-import { AlertTriangle, Inbox, RefreshCw } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "@/lib/utils"
+import { AlertTriangle, Inbox, TrendingDown, TrendingUp, type LucideIcon } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Card } from "@astryxdesign/core/Card"
+import { Button } from "@astryxdesign/core/Button"
+import { Banner } from "@astryxdesign/core/Banner"
+import { Skeleton } from "@astryxdesign/core/Skeleton"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Icon } from "@astryxdesign/core/Icon"
+import { Token } from "@astryxdesign/core/Token"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { EmptyState as AxEmptyState } from "@astryxdesign/core/EmptyState"
+
+/** Page wrapper: consistent gutters, max width and heading for every app screen. */
+export function Page({
+  title,
+  description,
+  actions,
+  children,
+  width = "wide",
+}: {
+  title: string
+  description?: React.ReactNode
+  actions?: React.ReactNode
+  children: React.ReactNode
+  width?: "wide" | "narrow"
+}) {
+  return (
+    <VStack gap={6} className={`mx-auto w-full p-4 lg:p-6 ${width === "narrow" ? "max-w-4xl" : "max-w-7xl"}`}>
+      <PageHeader title={title} description={description} actions={actions} />
+      {children}
+    </VStack>
+  )
+}
 
 export function PageHeader({
   title,
@@ -12,114 +42,223 @@ export function PageHeader({
   actions,
 }: {
   title: string
-  description?: string
+  description?: React.ReactNode
   actions?: React.ReactNode
+  className?: string
 }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
-        {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
-      </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-    </div>
+    <HStack gap={4} hAlign="between" vAlign="end" wrap="wrap">
+      <VStack gap={1}>
+        <Heading level={1}>{title}</Heading>
+        {description && <Text type="body" color="secondary">{description}</Text>}
+      </VStack>
+      {actions && <HStack gap={2} wrap="wrap" vAlign="center">{actions}</HStack>}
+    </HStack>
   )
 }
 
-export function ErrorState({ message, onRetry, className }: { message: string; onRetry?: () => void; className?: string }) {
+/** A titled block inside a page. */
+export function PageSection({
+  title,
+  description,
+  actions,
+  children,
+}: {
+  title: string
+  description?: React.ReactNode
+  actions?: React.ReactNode
+  children: React.ReactNode
+}) {
   return (
-    <div role="alert" className={cn("flex flex-col items-center justify-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-8 text-center", className)}>
-      <AlertTriangle className="h-8 w-8 text-destructive" />
-      <p className="max-w-md text-sm text-foreground">{message}</p>
-      {onRetry && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          <RefreshCw className="mr-2 h-4 w-4" /> Try again
-        </Button>
-      )}
-    </div>
+    <VStack gap={3}>
+      <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap">
+        <VStack gap={0.5}>
+          <Heading level={3}>{title}</Heading>
+          {description && <Text type="supporting">{description}</Text>}
+        </VStack>
+        {actions && <HStack gap={2} vAlign="center">{actions}</HStack>}
+      </HStack>
+      {children}
+    </VStack>
+  )
+}
+
+export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void; className?: string }) {
+  return (
+    <Banner
+      status="error"
+      title="Couldn't load this"
+      description={message}
+      collapsible={false}
+      endContent={onRetry ? <Button label="Try again" variant="secondary" size="sm" onClick={onRetry} /> : undefined}
+    />
   )
 }
 
 export function EmptyState({
   title,
   description,
+  icon: IconCmp = Inbox,
   action,
-  icon: Icon = Inbox,
-  className,
 }: {
   title: string
   description?: string
+  icon?: LucideIcon
   action?: React.ReactNode
-  icon?: React.ComponentType<{ className?: string }>
   className?: string
 }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-8 text-center", className)}>
-      <Icon className="h-8 w-8 text-muted-foreground" />
-      <p className="text-sm font-medium text-foreground">{title}</p>
-      {description && <p className="max-w-sm text-xs text-muted-foreground">{description}</p>}
-      {action && <div className="mt-2">{action}</div>}
-    </div>
+    <AxEmptyState
+      title={title}
+      description={description}
+      icon={<Icon icon={IconCmp} size="lg" color="secondary" />}
+      actions={action}
+      isCompact
+    />
   )
 }
 
-export function CardsSkeleton({ count = 4, className }: { count?: number; className?: string }) {
+export function CardsSkeleton({ count = 4 }: { count?: number; className?: string }) {
   return (
-    <div className={cn("grid gap-4 sm:grid-cols-2 xl:grid-cols-4", className)}>
+    <Grid columns={{ minWidth: 200, repeat: "fit" }} gap={4}>
       {Array.from({ length: count }).map((_, i) => (
-        <Skeleton key={i} className="h-24 rounded-xl" />
+        <Skeleton key={i} height={96} />
       ))}
-    </div>
+    </Grid>
   )
 }
 
 export function ListSkeleton({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="space-y-3">
+    <VStack gap={2}>
       {Array.from({ length: rows }).map((_, i) => (
-        <Skeleton key={i} className="h-14 rounded-lg" />
+        <Skeleton key={i} height={52} />
       ))}
-    </div>
+    </VStack>
   )
 }
 
-const TONES = {
-  default: "bg-muted text-muted-foreground",
-  primary: "bg-primary/15 text-primary",
-  danger: "bg-destructive/15 text-destructive",
-  warning: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  success: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-} as const
+type Tone = "default" | "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray" | "teal"
 
+/** Headline number with a short explanation underneath. */
 export function StatCard({
   label,
   value,
+  hint,
   icon,
   tone = "default",
-  hint,
-  loading,
 }: {
   label: string
   value: React.ReactNode
-  icon: React.ReactNode
-  tone?: keyof typeof TONES
-  hint?: string
-  loading?: boolean
+  hint?: React.ReactNode
+  icon?: LucideIcon
+  tone?: Tone | string
 }) {
+  const iconColor = (
+    { red: "red", orange: "orange", yellow: "yellow", green: "green", blue: "blue", purple: "purple", teal: "teal" } as const
+  )[tone as "red"] ?? "secondary"
   return (
-    <div className="rounded-xl border border-border bg-card p-4 shadow-sm transition-colors hover:border-primary/30">
-      <div className="flex items-center gap-3">
-        <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg", TONES[tone])}>{icon}</div>
-        <div className="min-w-0">
-          {loading ? (
-            <Skeleton className="h-7 w-12" />
-          ) : (
-            <p className="text-2xl font-bold leading-tight text-foreground tabular-nums">{value}</p>
-          )}
-          <p className="truncate text-xs text-muted-foreground">{label}</p>
-        </div>
-      </div>
-      {hint && <p className="mt-2 text-[11px] text-muted-foreground">{hint}</p>}
-    </div>
+    <Card>
+      <VStack gap={2}>
+        <HStack gap={2} hAlign="between" vAlign="center">
+          <Text type="label" color="secondary">{label}</Text>
+          {icon && <Icon icon={icon} size="sm" color={iconColor} />}
+        </HStack>
+        <Heading level={2}>{value}</Heading>
+        {hint && <Text type="supporting">{hint}</Text>}
+      </VStack>
+    </Card>
+  )
+}
+
+const RISK_COLORS: Record<string, "red" | "orange" | "yellow" | "green" | "gray"> = {
+  critical: "red",
+  high: "orange",
+  medium: "yellow",
+  low: "green",
+}
+
+/** Risk or crowd level as a coloured token (Critical / High / Medium / Low). */
+export function LevelToken({ level, size = "sm", suffix }: { level: string; size?: "sm" | "md" | "lg"; suffix?: string }) {
+  const key = (level || "").toLowerCase()
+  const label = key ? key.charAt(0).toUpperCase() + key.slice(1) : "Unknown"
+  return <Token label={suffix ? `${label} ${suffix}` : label} color={RISK_COLORS[key] ?? "gray"} size={size} />
+}
+
+const STATUS_COLORS: Record<string, "red" | "orange" | "yellow" | "green" | "blue" | "gray" | "purple"> = {
+  open: "orange",
+  filed: "blue",
+  draft: "gray",
+  investigating: "purple",
+  under_investigation: "purple",
+  in_progress: "purple",
+  escalated: "red",
+  resolved: "green",
+  closed: "green",
+  transferred: "gray",
+  active: "green",
+  paused: "yellow",
+  completed: "gray",
+  cancelled: "gray",
+  suspended: "red",
+  invited: "yellow",
+  pending: "yellow",
+  approved: "green",
+  rejected: "red",
+  urgent: "red",
+  critical: "red",
+  high: "orange",
+  medium: "yellow",
+  low: "green",
+}
+
+/** Workflow status (FIR, complaint, patrol, officer) as a coloured token. */
+export function StatusToken({ status, size = "sm" }: { status: string | null | undefined; size?: "sm" | "md" | "lg" }) {
+  const key = (status || "").toLowerCase()
+  const label = key ? key.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown"
+  return <Token label={label} color={STATUS_COLORS[key] ?? "gray"} size={size} />
+}
+
+export interface Driver {
+  key?: string
+  label: string
+  detail: string
+  effect: "up" | "down"
+  weight?: number
+  value?: number
+}
+
+/** "Why" list for an AI estimate: each factor, which way it pushes, and the evidence. */
+export function DriverList({ drivers, max = 5, dense = false }: { drivers: Driver[] | undefined; max?: number; dense?: boolean }) {
+  if (!drivers?.length) return null
+  return (
+    <List density={dense ? "compact" : "balanced"} edge="flush" hasDividers>
+      {drivers.slice(0, max).map((d, i) => (
+        <ListItem
+          key={`${d.key ?? d.label}-${i}`}
+          align="first-line"
+          startContent={
+            <Icon
+              icon={d.effect === "up" ? TrendingUp : TrendingDown}
+              size="sm"
+              color={d.effect === "up" ? "error" : "success"}
+              aria-label={d.effect === "up" ? "Raises the estimate" : "Lowers the estimate"}
+            />
+          }
+          label={<Text type="label">{d.label}</Text>}
+          description={<Text type="supporting">{d.detail}</Text>}
+        />
+      ))}
+    </List>
+  )
+}
+
+/** Small "how sure are we" note for AI output. */
+export function BasisNote({ children }: { children: React.ReactNode }) {
+  return (
+    <HStack gap={1.5} vAlign="start">
+      <Icon icon={AlertTriangle} size="xsm" color="secondary" />
+      <Text type="supporting">{children}</Text>
+    </HStack>
   )
 }

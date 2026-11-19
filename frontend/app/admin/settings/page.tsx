@@ -2,21 +2,27 @@
 
 import React, { useEffect, useState } from "react"
 import { useTheme } from "next-themes"
-import { toast } from "sonner"
-import { AlertTriangle, CheckCircle2, Download, KeyRound, Loader2, Monitor, Moon, Server, Sun, User } from "lucide-react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
-import { PageHeader } from "@/components/page-states"
+import { CheckCircle2, Download, KeyRound, Monitor, Moon, Server, Sun, User } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { TextInput } from "@astryxdesign/core/TextInput"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { StatusDot } from "@astryxdesign/core/StatusDot"
+import { Banner } from "@astryxdesign/core/Banner"
+import { Token } from "@astryxdesign/core/Token"
+import { Page, PageSection } from "@/components/page-states"
 import { authAPI, errorMessage, predictionsAPI } from "@/lib/api"
 import { saveSession, useSession } from "@/lib/auth"
 import { timeAgo } from "@/lib/format"
+import { toast } from "@/lib/notify"
 import { useApi } from "@/lib/use-api"
-import { cn } from "@/lib/utils"
 import { usePWAInstall } from "@/lib/use-pwa-install"
-
 
 interface Health {
   status: string
@@ -27,11 +33,8 @@ interface Health {
 }
 
 async function loadStatus() {
-  const [healthRes, model] = await Promise.all([
-    fetch("/api/health").then(async (r) => (await r.json()) as Health),
-    predictionsAPI.getStats(),
-  ])
-  return { health: healthRes, model }
+  const [health, model] = await Promise.all([fetch("/api/health").then(async (r) => (await r.json()) as Health), predictionsAPI.getStats()])
+  return { health, model }
 }
 
 export default function AdminSettings() {
@@ -40,28 +43,32 @@ export default function AdminSettings() {
   const [mounted, setMounted] = useState(false)
   const { canPrompt, installed, install } = usePWAInstall()
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" })
+  const [tried, setTried] = useState(false)
   const [saving, setSaving] = useState(false)
   const status = useApi(loadStatus, [])
 
-  useEffect(() => {
-    setMounted(true)
-  }, [])
+  useEffect(() => setMounted(true), [])
 
   const user = session?.user
   const isDemo = user?.email.endsWith("@janrakshai.demo")
+  const pwErrors = {
+    current: !pw.current ? "Enter your current password." : "",
+    next: pw.next.length < 8 ? "At least 8 characters." : "",
+    confirm: pw.next !== pw.confirm ? "Passwords do not match." : "",
+  }
+  const err = (k: keyof typeof pwErrors) => (tried && pwErrors[k] ? { type: "error" as const, message: pwErrors[k] } : undefined)
 
-  const changePassword = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (pw.next.length < 8) return toast.error("New password must be at least 8 characters.")
-    if (pw.next !== pw.confirm) return toast.error("New passwords do not match.")
+  const changePassword = async () => {
+    setTried(true)
+    if (Object.values(pwErrors).some(Boolean)) return
     setSaving(true)
     try {
-      const fresh = await authAPI.changePassword(pw.current, pw.next)
-      saveSession(fresh)
+      saveSession(await authAPI.changePassword(pw.current, pw.next))
       setPw({ current: "", next: "", confirm: "" })
+      setTried(false)
       toast.success("Password changed. Other devices have been signed out.")
-    } catch (err) {
-      toast.error(errorMessage(err))
+    } catch (e) {
+      toast.error(errorMessage(e))
     } finally {
       setSaving(false)
     }
@@ -69,156 +76,102 @@ export default function AdminSettings() {
 
   const health = status.data?.health
   const model = status.data?.model
+  const rows: { label: string; ok: boolean; value: string }[] = [
+    { label: "API", ok: health?.status === "healthy", value: health ? `${health.status}, version ${health.version}` : "Checking" },
+    { label: "Database", ok: !!health?.databaseReachable, value: health ? health.database : "Checking" },
+    { label: "Prediction model", ok: !!model?.model_loaded, value: model ? `${model.model_type}, ${model.feature_count} features` : "Checking" },
+  ]
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 lg:p-6">
-      <PageHeader title="Settings" description="Your account, appearance and system status" />
-
+    <Page title="Settings" description="Your account, appearance and system status." width="narrow">
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg"><User className="h-5 w-5 text-primary" /> Account</CardTitle>
-          <CardDescription>Signed in as {user?.email ?? "…"}</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <p className="text-xs text-muted-foreground">Name</p>
-            <p className="font-medium text-foreground">{user?.name || "—"}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Rank / badge</p>
-            <p className="font-medium text-foreground">{[user?.rank, user?.badge].filter(Boolean).join(" · ") || "—"}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Role</p>
-            <Badge variant="outline">{user?.role === "ADMIN" ? "Administrator" : "Officer"}</Badge>
-          </div>
-        </CardContent>
+        <PageSection title="Account" description={`Signed in as ${user?.email ?? ""}`}>
+          <MetadataList columns={3}>
+            <MetadataListItem label="Name" icon={<Icon icon={User} size="xsm" />}>{user?.name || "-"}</MetadataListItem>
+            <MetadataListItem label="Rank and badge">{[user?.rank, user?.badge].filter(Boolean).join(" · ") || "-"}</MetadataListItem>
+            <MetadataListItem label="Role">
+              <Token label={user?.role === "ADMIN" ? "Administrator" : "Officer"} size="sm" color={user?.role === "ADMIN" ? "blue" : "default"} />
+            </MetadataListItem>
+          </MetadataList>
+        </PageSection>
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg"><KeyRound className="h-5 w-5 text-primary" /> Change password</CardTitle>
-          <CardDescription>Changing your password signs you out on all other devices.</CardDescription>
-        </CardHeader>
-        <CardContent>
+        <PageSection title="Change password" description="Changing your password signs you out on all other devices.">
           {isDemo ? (
-            <p className="text-sm text-muted-foreground">Demo account passwords can&apos;t be changed.</p>
+            <Text type="supporting">Demo account passwords cannot be changed.</Text>
           ) : (
-            <form onSubmit={changePassword} className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-2">
-                <Label htmlFor="pw-current">Current password</Label>
-                <Input id="pw-current" type="password" autoComplete="current-password" value={pw.current}
-                  onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="pw-new">New password</Label>
-                <Input id="pw-new" type="password" autoComplete="new-password" value={pw.next}
-                  onChange={(e) => setPw({ ...pw, next: e.target.value })} required minLength={8} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="pw-confirm">Confirm new password</Label>
-                <Input id="pw-confirm" type="password" autoComplete="new-password" value={pw.confirm}
-                  onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required minLength={8} />
-              </div>
-              <div className="sm:col-span-3">
-                <Button type="submit" disabled={saving}>
-                  {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Update password
-                </Button>
-              </div>
-            </form>
+            <VStack gap={4}>
+              <Grid columns={{ minWidth: 200, repeat: "fit" }} gap={4}>
+                <TextInput label="Current password" type="password" autoComplete="current-password" value={pw.current} onChange={(v) => setPw({ ...pw, current: v })} status={err("current")} />
+                <TextInput label="New password" type="password" autoComplete="new-password" value={pw.next} onChange={(v) => setPw({ ...pw, next: v })} status={err("next")} />
+                <TextInput label="Confirm new password" type="password" autoComplete="new-password" value={pw.confirm} onChange={(v) => setPw({ ...pw, confirm: v })} status={err("confirm")} />
+              </Grid>
+              <HStack>
+                <Button label="Update password" variant="primary" icon={<Icon icon={KeyRound} size="sm" />} isLoading={saving} onClick={changePassword} />
+              </HStack>
+            </VStack>
           )}
-        </CardContent>
+        </PageSection>
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Appearance</CardTitle>
-          <CardDescription>Follow your device setting, or choose a theme.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid grid-cols-3 gap-3">
-          {[
-            { value: "system", label: "System", icon: Monitor },
-            { value: "light", label: "Light", icon: Sun },
-            { value: "dark", label: "Dark", icon: Moon },
-          ].map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => setTheme(opt.value)}
-              aria-pressed={mounted && theme === opt.value}
-              className={cn(
-                "flex flex-col items-center gap-2 rounded-xl border p-4 text-sm transition-colors",
-                mounted && theme === opt.value ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-secondary",
-              )}
-            >
-              <opt.icon className="h-5 w-5" />
-              {opt.label}
-            </button>
-          ))}
-        </CardContent>
+        <PageSection title="Appearance" description="Follow your device, or always use light or dark.">
+          <SegmentedControl label="Appearance" value={mounted ? theme ?? "system" : "system"} onChange={setTheme} layout="fill">
+            <SegmentedControlItem value="system" label="Match device" icon={<Icon icon={Monitor} size="xsm" />} />
+            <SegmentedControlItem value="light" label="Light" icon={<Icon icon={Sun} size="xsm" />} />
+            <SegmentedControlItem value="dark" label="Dark" icon={<Icon icon={Moon} size="xsm" />} />
+          </SegmentedControl>
+        </PageSection>
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-lg"><Download className="h-5 w-5 text-primary" /> Install app</CardTitle>
-          <CardDescription>Use JanRakshAI like a native app on phones, tablets and desktops.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
+        <PageSection title="Install app" description="Use JanRakshAI like a native app on phones, tablets and desktops.">
           {installed ? (
-            <p className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-4 w-4" /> Installed on this device</p>
+            <HStack gap={2} vAlign="center"><Icon icon={CheckCircle2} size="sm" color="success" /><Text type="body">Installed on this device</Text></HStack>
           ) : canPrompt ? (
-            <Button onClick={() => install()}><Download className="mr-2 h-4 w-4" /> Install JanRakshAI</Button>
+            <HStack><Button label="Install JanRakshAI" variant="primary" icon={<Icon icon={Download} size="sm" />} onClick={() => install()} /></HStack>
           ) : (
-            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-              <li><strong className="text-foreground">Android / Chrome / Edge:</strong> open the browser menu, then choose &quot;Install app&quot; or &quot;Add to Home screen&quot;.</li>
-              <li><strong className="text-foreground">iPhone / iPad (Safari):</strong> tap the Share button, then &quot;Add to Home Screen&quot;.</li>
-              <li><strong className="text-foreground">Desktop Chrome / Edge:</strong> install icon in the address bar.</li>
-            </ul>
+            <List listStyle="disc" density="compact" edge="flush">
+              <ListItem label="Android, Chrome or Edge" description="Open the browser menu, then choose Install app or Add to Home screen." />
+              <ListItem label="iPhone or iPad (Safari)" description="Tap Share, then Add to Home Screen." />
+              <ListItem label="Desktop Chrome or Edge" description="Use the install icon in the address bar." />
+            </List>
           )}
-        </CardContent>
+        </PageSection>
       </Card>
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-lg"><Server className="h-5 w-5 text-primary" /> System status</CardTitle>
-            <CardDescription>{status.updatedAt ? `Checked ${timeAgo(status.updatedAt)}` : "Checking…"}</CardDescription>
-          </div>
-          <Button variant="outline" size="sm" onClick={status.reload} disabled={status.loading}>Recheck</Button>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
+        <PageSection
+          title="System status"
+          description={status.updatedAt ? `Checked ${timeAgo(status.updatedAt)}` : "Checking"}
+          actions={<Button label="Recheck" variant="secondary" size="sm" icon={<Icon icon={Server} size="sm" />} isLoading={status.loading} onClick={status.reload} />}
+        >
           {status.error && !status.data ? (
-            <p className="text-destructive">{status.error}</p>
+            <Banner status="error" title={status.error} collapsible={false} />
           ) : (
-            <>
-              <Row label="API" ok={health?.status === "healthy"} value={health ? `${health.status} · v${health.version}` : "…"} />
-              <Row label="Database" ok={!!health?.databaseReachable} value={health ? health.database : "…"} />
-              <Row label="AI prediction model" ok={!!model?.model_loaded}
-                value={model ? `${model.model_type} · ${model.feature_count} features` : "…"} />
+            <VStack gap={3}>
+              <List hasDividers edge="flush">
+                {rows.map((r) => (
+                  <ListItem
+                    key={r.label}
+                    label={r.label}
+                    endContent={<HStack gap={2} vAlign="center"><Text type="body">{r.value}</Text><StatusDot variant={r.ok ? "success" : "warning"} label={r.ok ? "OK" : "Check"} /></HStack>}
+                  />
+                ))}
+              </List>
               {health && !health.persistentStorage && (
-                <div className="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-amber-700 dark:text-amber-300">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>
-                    Demo storage: data is kept in temporary server storage and can reset when the server restarts.
-                    Connect a PostgreSQL database (<code>DATABASE_URL</code>) to keep data permanently.
-                  </p>
-                </div>
+                <Banner
+                  status="warning"
+                  title="Demo storage"
+                  description="Data is kept in temporary server storage and can reset when the server restarts. Connect a PostgreSQL database (DATABASE_URL) to keep it permanently."
+                  collapsible={false}
+                />
               )}
-            </>
+            </VStack>
           )}
-        </CardContent>
+        </PageSection>
       </Card>
-    </div>
-  )
-}
-
-function Row({ label, value, ok }: { label: string; value: string; ok: boolean }) {
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="flex items-center gap-2 text-right font-medium text-foreground">
-        {value}
-        <span className={cn("h-2 w-2 rounded-full", ok ? "bg-emerald-500" : "bg-amber-500")} />
-      </span>
-    </div>
+    </Page>
   )
 }

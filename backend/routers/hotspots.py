@@ -1,8 +1,5 @@
 """Hotspots Router – zone hotspots and historical crime records"""
 
-import csv
-import os
-from functools import lru_cache
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -13,49 +10,17 @@ from database import get_db
 from models import Zone
 from security import get_current_user
 from services.crime_engine import get_engine
+from services.incidents import load_crimes
 from utils import centroid, safe_points
 
 router = APIRouter(prefix="/api/hotspots", tags=["hotspots"], dependencies=[Depends(get_current_user)])
-
-DATASET_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dataset")
-CRIME_CSV = os.path.join(DATASET_DIR, "crime_dataset.csv")
-
 
 def _centroid(coords):
     return centroid(coords, (19.08, 72.88))
 
 
-@lru_cache(maxsize=1)
 def _load_crimes() -> List[Dict]:
-    """Parse the historical crime dataset once per instance."""
-    if not os.path.exists(CRIME_CSV):
-        return []
-    crimes = []
-    with open(CRIME_CSV, "r", encoding="utf-8") as f:
-        for i, row in enumerate(csv.DictReader(f)):
-            try:
-                crimes.append({
-                    "id": i + 1,
-                    "timestamp": row.get("timestamp", ""),
-                    "hour": int(row.get("hour") or 0),
-                    "dayOfWeek": int(row.get("day_of_week") or 0),
-                    "isWeekend": row.get("is_weekend") == "1",
-                    "month": int(row.get("month") or 1),
-                    "zoneId": row.get("zone_id", "Unknown"),
-                    "zoneType": row.get("zone_type", "Unknown"),
-                    "latitude": float(row.get("latitude") or 0),
-                    "longitude": float(row.get("longitude") or 0),
-                    "category": row.get("category", "Unknown"),
-                    "subtype": row.get("subtype", "Unknown"),
-                    "severity": int(row.get("severity") or 1),
-                    "season": row.get("season", "Unknown"),
-                    "weather": row.get("weather", "Unknown"),
-                    "isHoliday": row.get("is_holiday") == "1",
-                    "holidayName": row.get("holiday_name", ""),
-                })
-            except (TypeError, ValueError):
-                continue
-    return crimes
+    return load_crimes()
 
 
 @router.get("/data")
@@ -141,3 +106,31 @@ def get_hotspot_stats(db: Session = Depends(get_db)):
     medium_risk = db.query(func.count(Zone.id)).filter(Zone.risk_base >= 0.3, Zone.risk_base < 0.6).scalar() or 0
     low_risk = db.query(func.count(Zone.id)).filter(Zone.risk_base < 0.3).scalar() or 0
     return {"totalZones": total_zones, "highRisk": high_risk, "mediumRisk": medium_risk, "lowRisk": low_risk}
+
+
+@router.get("/zone/{zone_id}/clusters")
+def get_zone_clusters(
+    zone_id: str,
+    start_hour: Optional[int] = Query(None, ge=0, le=23, description="First hour of the window (local time)"),
+    hours: int = Query(4, ge=1, le=24),
+    limit: int = Query(5, ge=1, le=10),
+    db: Session = Depends(get_db),
+):
+    """Where past incidents cluster inside a zone (optionally only during a time window)."""
+    from fastapi import HTTPException
+    from sqlalchemy import or_
+
+    from services.incidents import hotspots, order_route, route_length_km
+
+    zone = db.query(Zone).filter(or_(Zone.id == zone_id, Zone.zone_id == zone_id)).first()
+    if not zone:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    window = None if start_hour is None else {(start_hour + k) % 24 for k in range(hours)}
+    spots = order_route(hotspots(zone.zone_id, window, limit=limit))
+    return {
+        "zoneId": zone.id,
+        "zoneName": zone.name,
+        "window": None if start_hour is None else {"startHour": start_hour, "hours": hours},
+        "clusters": spots,
+        "routeKm": route_length_km(spots),
+    }

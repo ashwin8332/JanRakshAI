@@ -10,10 +10,19 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react"
 import { usePathname } from "next/navigation"
-import { Bot, Languages, Loader2, Mic, MicOff, Send, Volume2, X } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { ArrowRight, Bot, Languages, Mic, MicOff, Send, Volume2, X } from "lucide-react"
+import { Drawer } from "@astryxdesign/core/Drawer"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { IconButton } from "@astryxdesign/core/IconButton"
+import { Icon } from "@astryxdesign/core/Icon"
+import { Selector } from "@astryxdesign/core/Selector"
+import { TextInput } from "@astryxdesign/core/TextInput"
+import { Spinner } from "@astryxdesign/core/Spinner"
+import { ChatMessage, ChatMessageBubble } from "@astryxdesign/core/Chat"
+import { BrandMark } from "@/components/brand"
 import { assistantAPI, errorMessage, type AssistantReply } from "@/lib/api"
-import { cn } from "@/lib/utils"
 
 const LANGS: { code: string; native: string; speech: string; placeholder: string }[] = [
   { code: "auto", native: "Auto", speech: "en-IN", placeholder: "Ask a question…" },
@@ -39,6 +48,7 @@ interface Message {
   role: "user" | "bot"
   text: string
   lang?: string
+  actions?: { label: string; href: string }[]
 }
 
 type SpeechRecognitionLike = {
@@ -70,7 +80,7 @@ export default function AssistantWidget() {
   const [canSpeak, setCanSpeak] = useState(false)
   const [canListen, setCanListen] = useState(false)
   const idRef = useRef(0)
-  const listRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
 
@@ -97,7 +107,7 @@ export default function AssistantWidget() {
       setBusy(true)
       try {
         const res = await assistantAPI.chat({ lang, ...payload })
-        setMessages((m) => [...m, { id: ++idRef.current, role: "bot", text: res.reply, lang: res.lang }])
+        setMessages((m) => [...m, { id: ++idRef.current, role: "bot", text: res.reply, lang: res.lang, actions: res.actions }])
         setSuggestions(res.suggestions)
       } catch (err) {
         setMessages((m) => [...m, { id: ++idRef.current, role: "bot", text: errorMessage(err, "The assistant is unavailable right now. In an emergency call 112.") }])
@@ -126,8 +136,8 @@ export default function AssistantWidget() {
     }
   }
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault()
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault()
     const text = input.trim()
     if (!text) return
     setInput("")
@@ -170,131 +180,94 @@ export default function AssistantWidget() {
   return (
     <>
       {!open && (
-        <button
+        <IconButton
+          label="Open JanRakshAI assistant"
+          tooltip="Assistant"
+          variant="primary"
+          size="lg"
+          elevation="high"
+          icon={<Icon icon={Bot} size="md" />}
           onClick={() => setOpen(true)}
-          className={cn(
-            "fixed right-4 z-[1000] flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-xl shadow-primary/30 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ring/40",
-            aboveBottomNav ? "bottom-24 lg:bottom-6" : "bottom-6",
-          )}
-          aria-label="Open JanRakshAI assistant"
-        >
-          <Bot className="h-6 w-6" />
-        </button>
+          className={`fixed right-4 z-[1000] rounded-full ${aboveBottomNav ? "bottom-24 lg:bottom-6" : "bottom-6"}`}
+        />
       )}
-
-      {open && (
-        <section
-          role="dialog"
-          aria-label="JanRakshAI assistant"
-          className="fixed inset-0 z-[1000] flex flex-col bg-card text-card-foreground sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[600px] sm:max-h-[calc(100dvh-3rem)] sm:w-[400px] sm:rounded-2xl sm:border sm:border-border sm:shadow-2xl"
-        >
-          <header className="flex items-center gap-3 border-b border-border px-4 py-3" style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}>
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary">
-              <Bot className="h-5 w-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">JanRakshAI Assistant</p>
-              <p className="truncate text-xs text-muted-foreground">13 Indian languages · emergency 112</p>
-            </div>
-            <label className="relative flex items-center" title="Reply language">
-              <Languages className="pointer-events-none absolute left-2 h-4 w-4 text-muted-foreground" />
-              <select
-                value={lang}
-                onChange={(e) => changeLang(e.target.value)}
-                className="h-9 max-w-[120px] appearance-none rounded-lg border border-border bg-background pl-7 pr-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                aria-label="Reply language"
-              >
-                {LANGS.map((l) => (
-                  <option key={l.code} value={l.code}>{l.native}</option>
-                ))}
-              </select>
-            </label>
-            <Button variant="ghost" size="icon" onClick={() => setOpen(false)} aria-label="Close assistant">
-              <X className="h-5 w-5" />
-            </Button>
-          </header>
-
-          <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
-            {messages.map((m) => (
-              <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
-                <div
-                  dir="auto"
-                  className={cn(
-                    "max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed",
-                    m.role === "user" ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm bg-muted text-foreground",
-                  )}
-                >
-                  {m.text}
-                  {m.role === "bot" && canSpeak && (
-                    <button
-                      onClick={() => speak(m)}
-                      className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
-                      aria-label="Read aloud"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" /> Listen
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-            {busy && (
-              <div className="flex justify-start">
-                <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm bg-muted px-3.5 py-2.5 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {suggestions.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto border-t border-border px-4 py-2">
-              {suggestions.map((s) => (
-                <button
-                  key={s.intent}
-                  onClick={() => send({ intent: s.intent }, s.label)}
-                  disabled={busy}
-                  dir="auto"
-                  className="shrink-0 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <form
-            onSubmit={submit}
-            className="flex items-center gap-2 border-t border-border p-3"
-            style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
-          >
-            {canListen && (
-              <Button
-                type="button"
-                variant={listening ? "destructive" : "outline"}
-                size="icon"
-                onClick={toggleListening}
-                aria-label={listening ? "Stop voice input" : "Speak your question"}
-                title={`Voice input (${current.native})`}
-              >
-                {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-              </Button>
-            )}
-            <input
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={current.placeholder}
-              maxLength={1000}
-              dir="auto"
-              className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              aria-label="Message"
+      <Drawer isOpen={open} onOpenChange={setOpen} label="JanRakshAI assistant" width={420} hasScrim={false} experimental={{ isFullWidthOnMobile: true }}>
+        <VStack gap={0} height="100%">
+          <HStack gap={3} vAlign="center" padding={3} className="border-b border-border">
+            <BrandMark size={32} />
+            <VStack gap={0} className="min-w-0 flex-1">
+              <Heading level={4}>Assistant</Heading>
+              <Text type="supporting" maxLines={1}>13 Indian languages · emergency 112</Text>
+            </VStack>
+            <Selector
+              label="Reply language"
+              isLabelHidden
+              size="sm"
+              value={lang}
+              onChange={changeLang}
+              startIcon={Languages}
+              width={130}
+              options={LANGS.map((l) => ({ value: l.code, label: l.native }))}
             />
-            <Button type="submit" size="icon" disabled={busy || !input.trim()} aria-label="Send">
-              <Send className="h-4 w-4" />
-            </Button>
-          </form>
-        </section>
-      )}
+            <IconButton label="Close assistant" variant="ghost" size="sm" icon={<Icon icon={X} size="sm" />} onClick={() => setOpen(false)} />
+          </HStack>
+
+          <VStack ref={listRef} gap={3} padding={4} isScrollable className="flex-1" aria-live="polite">
+            {messages.map((m) => (
+              <ChatMessage key={m.id} sender={m.role === "user" ? "user" : "assistant"}>
+                <ChatMessageBubble
+                  metadata={
+                    m.role === "bot" && (canSpeak || m.actions?.length) ? (
+                      <HStack gap={1} wrap="wrap" vAlign="center">
+                        {m.actions?.map((a) => (
+                          <Button key={a.href + a.label} label={a.label} variant="secondary" size="sm" href={a.href} endContent={<Icon icon={ArrowRight} size="xsm" />} onClick={() => setOpen(false)} />
+                        ))}
+                        {canSpeak && <IconButton label="Read aloud" variant="ghost" size="sm" icon={<Icon icon={Volume2} size="xsm" />} onClick={() => speak(m)} />}
+                      </HStack>
+                    ) : undefined
+                  }
+                >
+                  <Text type="body" dir="auto" className="whitespace-pre-line">{m.text}</Text>
+                </ChatMessageBubble>
+              </ChatMessage>
+            ))}
+            {busy && <Spinner size="sm" label="Thinking" />}
+          </VStack>
+
+          <VStack gap={2} padding={3} className="border-t border-border pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {suggestions.length > 0 && (
+              <HStack gap={1} wrap="wrap">
+                {suggestions.map((sg) => (
+                  <Button key={sg.intent} label={sg.label} variant="secondary" size="sm" isDisabled={busy} onClick={() => send({ intent: sg.intent }, sg.label)} />
+                ))}
+              </HStack>
+            )}
+            <form onSubmit={submit}>
+              <HStack gap={2} vAlign="center">
+                <TextInput
+                  ref={inputRef}
+                  label="Message"
+                  isLabelHidden
+                  value={input}
+                  onChange={setInput}
+                  placeholder={current.placeholder}
+                  width="100%"
+                  autoComplete="off"
+                />
+                {canListen && (
+                  <IconButton
+                    label={listening ? "Stop listening" : "Speak your question"}
+                    variant={listening ? "destructive" : "secondary"}
+                    icon={<Icon icon={listening ? MicOff : Mic} size="sm" />}
+                    onClick={toggleListening}
+                  />
+                )}
+                <IconButton label="Send" type="submit" variant="primary" icon={<Icon icon={Send} size="sm" />} isDisabled={busy || !input.trim()} />
+              </HStack>
+            </form>
+          </VStack>
+        </VStack>
+      </Drawer>
     </>
   )
 }

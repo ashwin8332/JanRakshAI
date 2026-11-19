@@ -94,6 +94,24 @@ DEMO_ALERTS = [
 ]
 
 
+def _demo_checkpoints(zone, zone_key: str, hour: int):
+    """Four stops on the zone's real incident clusters for the patrol's hours."""
+    from services.incidents import hotspots, order_route
+
+    spots = order_route(hotspots(zone_key, {hour, (hour + 1) % 24, (hour + 2) % 24, (hour + 3) % 24}, limit=4))
+    name = zone.name if zone else "Zone"
+    if not spots:
+        coords = (zone.coords if zone else []) or []
+        return [{"id": j + 1, "name": f"{name}: stop {j + 1}", "lat": c[0], "lng": c[1],
+                 "zone": zone.id if zone else None} for j, c in enumerate(coords[:4])]
+    return [{
+        "id": j + 1,
+        "name": f"{name}: {sp['topCrime'].lower()} cluster",
+        "detail": f"{sp['count']} past incidents here in these hours, mostly {sp['topCrime'].lower()}.",
+        "lat": sp["lat"], "lng": sp["lng"], "zone": zone.id if zone else None, "incidents": sp["count"],
+    } for j, sp in enumerate(spots)]
+
+
 def seed_demo_data(db: Session) -> bool:
     if db.query(PoliceOfficer).first() is not None:
         return False
@@ -140,10 +158,8 @@ def seed_demo_data(db: Session) -> bool:
         ("completed", "Charkop_market", "COMPLETED", 26, 3),
     ):
         zone = zones.get(zone_key)
-        coords = (zone.coords if zone else []) or []
-        checkpoints = [{"id": j + 1, "name": f"{zone.name if zone else 'Zone'} - Point {j + 1}", "lat": c[0], "lng": c[1],
-                        "zone": zone.id if zone else None} for j, c in enumerate(coords[:4])]
         start = now - timedelta(hours=hours_ago)
+        checkpoints = _demo_checkpoints(zone, zone_key, start.hour)
         patrol = Patrol(
             id=stable_id("patrol", key), patrol_number=f"PTL-DEMO-{1 if key == 'active' else 2}", status=status,
             zone_id=zone.id if zone else None, lead_officer_id=officers[1].id,

@@ -4,29 +4,18 @@ import React from "react"
 
 import { useEffect, useRef, useState } from "react"
 import { errorMessage, firsAPI } from "@/lib/api"
-import { 
-  FileText, 
-  MapPin, 
-  Camera, 
-  Send,
-  Save,
-  Navigation,
-  CheckCircle,
-  ImagePlus,
-  Loader2,
-  X,
-} from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Camera, CheckCircle, ImagePlus, Navigation, Save, Send } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Card } from "@astryxdesign/core/Card"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { TextInput } from "@astryxdesign/core/TextInput"
+import { TextArea } from "@astryxdesign/core/TextArea"
+import { Selector } from "@astryxdesign/core/Selector"
+import { Banner } from "@astryxdesign/core/Banner"
+import { Thumbnail } from "@astryxdesign/core/Thumbnail"
+import { EmptyState } from "@/components/page-states"
 
 const crimeTypes = [
   "Theft",
@@ -197,8 +186,8 @@ export default function FieldFIR() {
     }
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault()
     if (!form.incidentType) {
       setError("Please select an incident type.")
       return
@@ -241,228 +230,72 @@ export default function FieldFIR() {
 
   if (isSubmitted) {
     return (
-      <div className="p-4 space-y-4">
-        <Card className="border-success/50">
-          <CardContent className="p-8 text-center">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success/10 mb-4">
-              <CheckCircle className="h-8 w-8 text-success" />
-            </div>
-            <h2 className="text-xl font-semibold text-foreground">FIR Submitted Successfully</h2>
-            <p className="text-muted-foreground mt-2">Reference: {submittedNumber}</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              The report has been sent to the Command Center
-            </p>
-            <Button onClick={resetForm} className="mt-6">
-              File Another Report
-            </Button>
-          </CardContent>
+      <VStack gap={4} className="mx-auto w-full max-w-2xl p-4 lg:p-6">
+        <Card>
+          <EmptyState
+            icon={CheckCircle}
+            title="FIR submitted"
+            description={`Reference ${submittedNumber}. The command center can see it now.`}
+            action={<Button label="File another report" variant="primary" onClick={resetForm} />}
+          />
         </Card>
-      </div>
+      </VStack>
     )
   }
 
   return (
-    <div className="p-4 space-y-4">
-      {/* Header */}
+    <VStack gap={5} className="mx-auto w-full max-w-2xl p-4 lg:p-6">
+      <VStack gap={1}>
+        <Heading level={1}>Field FIR</Heading>
+        <Text type="supporting">Report an incident from the scene. Drafts are saved on this device.</Text>
+      </VStack>
       <Card>
-        <CardContent className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-              <FileText className="h-5 w-5 text-primary" />
-            </div>
-            <div>
-              <h1 className="font-semibold text-foreground">Field FIR</h1>
-              <p className="text-sm text-muted-foreground">On-ground incident reporting</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+        <form onSubmit={handleSubmit} noValidate>
+        <VStack gap={4}>
+          <Selector label="Incident type" value={form.incidentType} onChange={update("incidentType")} placeholder="Choose a type" options={crimeTypes} />
+          <VStack gap={2}>
+            <TextInput label="Location" value={location} onChange={setLocation} placeholder="Street, landmark or address" />
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Button label={isGettingLocation ? "Getting location" : "Use GPS"} variant="secondary" size="sm" icon={<Icon icon={Navigation} size="sm" />} isLoading={isGettingLocation} onClick={handleGetLocation} />
+              {coords && <Text type="supporting">GPS {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)} attached</Text>}
+            </HStack>
+          </VStack>
+          <HStack gap={3} wrap="wrap">
+            <TextInput label="Date" value={form.date} onChange={update("date")} placeholder="YYYY-MM-DD" width={180} />
+            <TextInput label="Time" value={form.time} onChange={update("time")} placeholder="HH:MM" width={140} />
+          </HStack>
+          <TextArea label="What happened" value={form.description} onChange={update("description")} rows={4} placeholder="Describe the incident" />
+          <TextInput label="Complainant name" value={form.complainantName} onChange={update("complainantName")} />
+          <TextInput label="People involved" value={form.parties} onChange={update("parties")} isOptional placeholder="Names or descriptions" />
 
-      {/* FIR Form */}
-      <Card>
-        <CardHeader className="pb-4">
-          <CardTitle className="text-lg">New Incident Report</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Crime Type */}
-            <div className="space-y-2">
-              <Label htmlFor="crimeType">Incident Type *</Label>
-              <Select value={form.incidentType} onValueChange={update("incidentType")}>
-                <SelectTrigger id="crimeType">
-                  <SelectValue placeholder="Select incident type" />
-                </SelectTrigger>
-                <SelectContent>
-                  {crimeTypes.map(type => (
-                    <SelectItem key={type} value={type}>{type}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Location */}
-            <div className="space-y-2">
-              <Label htmlFor="location">Location *</Label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Input
-                    id="location"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Enter location or use GPS"
-                    className="pr-10"
-                    required
-                  />
-                  <MapPin className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                </div>
-                <Button 
-                  type="button" 
-                  variant="outline" 
-                  onClick={handleGetLocation}
-                  disabled={isGettingLocation}
-                  className="gap-2 bg-transparent"
-                >
-                  <Navigation className="h-4 w-4" />
-                  {isGettingLocation ? "Getting..." : "GPS"}
-                </Button>
-              </div>
-              {coords && (
-                <p className="text-xs text-success flex items-center gap-1">
-                  <CheckCircle className="h-3 w-3" />
-                  GPS location captured
-                </p>
-              )}
-            </div>
-
-            {/* Date & Time */}
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="date">Date *</Label>
-                <Input 
-                  id="date" 
-                  type="date" 
-                  value={form.date}
-                  onChange={(e) => update("date")(e.target.value)}
-                  required 
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="time">Time *</Label>
-                <Input 
-                  id="time" 
-                  type="time" 
-                  value={form.time}
-                  onChange={(e) => update("time")(e.target.value)}
-                  required 
-                />
-              </div>
-            </div>
-
-            {/* Description */}
-            <div className="space-y-2">
-              <Label htmlFor="description">Description *</Label>
-              <textarea
-                id="description"
-                className="w-full min-h-[120px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                placeholder="Detailed description of the incident..."
-                value={form.description}
-                onChange={(e) => update("description")(e.target.value)}
-                required
-              />
-            </div>
-
-            {/* Complainant */}
-            <div className="space-y-2">
-              <Label htmlFor="complainant">Complainant Name *</Label>
-              <Input
-                id="complainant"
-                placeholder="Person reporting the incident"
-                value={form.complainantName}
-                onChange={(e) => update("complainantName")(e.target.value)}
-                required
-              />
-            </div>
-
-            {/* Involved Parties */}
-            <div className="space-y-2">
-              <Label htmlFor="parties">Involved Parties (optional)</Label>
-              <Input 
-                id="parties" 
-                placeholder="Names or descriptions of people involved"
-                value={form.parties}
-                onChange={(e) => update("parties")(e.target.value)}
-              />
-            </div>
-
-            {/* Media Upload */}
-            <div className="space-y-2">
-              <Label>Attach Evidence (optional)</Label>
-              <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1}
-                aria-hidden="true" onChange={(e) => { addPhotos(e.target.files); e.target.value = "" }} />
-              <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple className="sr-only" tabIndex={-1}
-                aria-hidden="true" onChange={(e) => { addPhotos(e.target.files); e.target.value = "" }} />
-              <div className="border-2 border-dashed border-border rounded-lg p-4 text-center">
-                {photos.length > 0 ? (
-                  <div className="mb-3 grid grid-cols-3 gap-2">
-                    {photos.map((p, i) => (
-                      <div key={i} className="relative overflow-hidden rounded-lg border border-border">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={p.image} alt={`Evidence photo ${i + 1}`} className="aspect-square w-full object-cover" />
-                        <button type="button" aria-label={`Remove photo ${i + 1}`}
-                          onClick={() => setPhotos((list) => list.filter((_, j) => j !== i))}
-                          className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80">
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <>
-                    <Camera className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-                    <p className="text-sm text-muted-foreground mb-2">
-                      Take a photo or choose from the gallery (up to {MAX_PHOTOS})
-                    </p>
-                  </>
-                )}
-                <div className="flex justify-center gap-2">
-                  <Button type="button" variant="outline" size="sm" disabled={processing || photos.length >= MAX_PHOTOS}
-                    onClick={() => cameraInput.current?.click()}>
-                    <Camera className="h-4 w-4 mr-2" />
-                    Camera
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" disabled={processing || photos.length >= MAX_PHOTOS}
-                    onClick={() => galleryInput.current?.click()}>
-                    {processing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <ImagePlus className="h-4 w-4 mr-2" />}
-                    {processing ? "Processing..." : "Gallery"}
-                  </Button>
-                </div>
-                {photos.length > 0 && (
-                  <p className="mt-2 text-xs text-muted-foreground">{photos.length}/{MAX_PHOTOS} photos attached</p>
-                )}
-              </div>
-            </div>
-
-            {error && (
-              <p role="alert" className="text-sm text-destructive">{error}</p>
+          <VStack gap={2}>
+            <Text type="label">Photo evidence (optional, up to {MAX_PHOTOS})</Text>
+            <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { addPhotos(e.target.files); e.target.value = "" }} />
+            <input ref={galleryInput} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => { addPhotos(e.target.files); e.target.value = "" }} />
+            {photos.length > 0 && (
+              <HStack gap={2} wrap="wrap">
+                {photos.map((p, i) => (
+                  <Thumbnail key={i} src={p.image} alt={`Evidence photo ${i + 1}`} label={`Evidence photo ${i + 1}`} onRemove={() => setPhotos((list) => list.filter((_, j) => j !== i))} showRemoveOn="always" />
+                ))}
+              </HStack>
             )}
-            {notice && !error && (
-              <p role="status" className="text-sm text-muted-foreground">{notice}</p>
-            )}
+            <HStack gap={2} wrap="wrap">
+              <Button label="Camera" variant="secondary" size="sm" icon={<Icon icon={Camera} size="sm" />} isDisabled={processing || photos.length >= MAX_PHOTOS} onClick={() => cameraInput.current?.click()} />
+              <Button label={processing ? "Processing" : "Gallery"} variant="secondary" size="sm" icon={<Icon icon={ImagePlus} size="sm" />} isLoading={processing} isDisabled={photos.length >= MAX_PHOTOS} onClick={() => galleryInput.current?.click()} />
+              {photos.length > 0 && <Text type="supporting">{photos.length} of {MAX_PHOTOS} attached</Text>}
+            </HStack>
+          </VStack>
 
-            {/* Actions */}
-            <div className="flex gap-3 pt-4">
-              <Button type="button" variant="outline" className="flex-1 gap-2 bg-transparent" onClick={handleSaveDraft}>
-                <Save className="h-4 w-4" />
-                Save Draft
-              </Button>
-              <Button type="submit" className="flex-1 gap-2" disabled={isSubmitting || processing}>
-                <Send className="h-4 w-4" />
-                {isSubmitting ? "Submitting..." : "Submit FIR"}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
+          {error && <Banner status="error" title={error} collapsible={false} />}
+          {notice && !error && <Banner status="info" title={notice} collapsible={false} />}
+
+          <HStack gap={2} wrap="wrap">
+            <Button label="Save draft" variant="secondary" icon={<Icon icon={Save} size="sm" />} onClick={handleSaveDraft} />
+            <Button label={isSubmitting ? "Submitting" : "Submit FIR"} type="submit" variant="primary" icon={<Icon icon={Send} size="sm" />} isLoading={isSubmitting} isDisabled={processing} />
+          </HStack>
+        </VStack>
+        </form>
       </Card>
-    </div>
+    </VStack>
   )
 }

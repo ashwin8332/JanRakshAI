@@ -7,8 +7,14 @@ patrol units a mobile field app. It forecasts where and when crime is most
 likely, plans patrol routes with an XGBoost model, tracks FIRs, complaints and
 alerts, and includes a multilingual assistant that speaks 13 Indian languages.
 
+Every forecast, patrol plan and crowd figure comes with the evidence behind it
+(past incidents at that hour, the day and season, likely crime types, lighting
+and CCTV gaps, planned events, field reports), so officers can check the
+reasoning instead of trusting a black box.
+
 It runs on Vercel with **no external API keys** and works out of the box in
-demo mode.
+demo mode. The interface is built with Meta's open-source
+[Astryx](https://github.com/meta/astryx) design system (Neutral theme).
 
 ---
 
@@ -34,27 +40,28 @@ demo mode.
 ## Features
 
 **Command center (administrators)**
-- Live dashboard: zone risk counts, active patrols, FIRs (24 hours / 7 days), recent alerts, crime heatmap.
-- Hotspot analysis: interactive map with heatmap, individual incidents and zone outlines. One click creates a patrol for a zone.
-- AI patrol planning: 24-hour risk forecast in 2-hour slots for every zone. Generates optimised patrols and can auto-assign officers.
+- Dashboard: the riskiest zones for the next four hours with the main reason for each, which of them have no active patrol, open alerts, FIRs, and the busiest zones right now.
+- Hotspots: risk this hour for every zone, an hour-by-hour chart for today, the factors behind each score, the most likely crimes, and the street clusters where past incidents happened. "Plan patrol here" creates a patrol whose stops sit on those clusters.
+- AI patrol planning: one patrol per two-hour window. Stops are placed on real incident clusters from the historical data and ordered into a walking route; each plan states why those zones were chosen and why that many officers. A coverage view lists high-risk zones without a patrol.
 - FIR management: view details and photo evidence, assign an investigating officer, update status and notes, and bulk-import FIRs from a CSV file (a template is provided in the upload dialog).
 - Complaints and alerts: resolve, escalate and link complaints to zones.
 - Live monitoring: map of active patrols with routes and zones, body-cam status, message or alert a unit, broadcast to all patrols, and full-screen view.
 - Patrol planning: view a patrol's route, change its zone, lead officer and team, and export or send the day's plan.
-- Crowd-density forecasts.
+- Crowd: how full each zone is compared with its comfortable capacity (open space at one person per square metre), with the reasons. Administrators add planned events (festivals, processions, matches) with expected attendance; officers' field reports override the model for 90 minutes.
 - Officer management: add officers, set or reset passwords, activate or suspend accounts, promote to administrator.
 - Settings: change your password, choose light, dark or system theme, install the app, and see live system status.
 
 **Patrol unit (officers, mobile-first)**
-- Your own active patrol with checkpoint check-in, GPS location sharing and an AI risk outlook for the next 6 hours.
+- Your own active patrol: the next stop and the evidence for going there, check-in, GPS location sharing, and today's risk in your zone with the reasons.
 - One-tap emergency SOS to the command center.
 - Route map with checkpoints, field FIR filing with GPS and up to 3 photos (taken with the camera or chosen from the gallery), alerts with acknowledgement, patrol history.
 - Body camera: uses the device camera (rear camera preferred) to record video clips and take time-stamped snapshots. Clips stay on the device until you download them, and the command center sees when a unit is recording. Clear messages explain what to do if camera access is blocked.
 
 **For everyone**
-- Multilingual assistant in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu and Assamese, with voice input and read-aloud.
+- Multilingual assistant in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu and Assamese, with voice input and read-aloud. Staff can ask for a shift briefing, coverage gaps, any zone by name, complaints, FIRs or alerts; answers come from live data and link to the right page.
 - Light and dark themes that follow the device setting.
 - Works on phones, tablets and desktops. Installable as an app, with an install prompt on supported browsers.
+- Maps with a legend, zone names when zoomed in and numbered route stops.
 - Free maps: [OpenFreeMap](https://openfreemap.org/) vector tiles built from [OpenStreetMap](https://www.openstreetmap.org/) data, with no API key, registration or usage limits. Standard OpenStreetMap tiles are used automatically if a device cannot show vector maps.
 
 ## Demo logins
@@ -345,7 +352,9 @@ frontend/
 ## Limitations
 
 - Body-cam recordings are kept in the browser on the device; they are not uploaded or streamed to the command center. The camera needs HTTPS (Vercel provides it) or `localhost`.
-- The events list is maintained in `frontend/app/events/page.tsx`.
+- The public events list is maintained in `frontend/app/events/events-content.tsx`.
+- Crowd estimates without a field report or planned event are typical-day estimates for that kind of area; the app says so on every such figure.
+- There is no live weather feed; forecasts use the seasonal norm (rain June to September).
 - Without `DATABASE_URL`, data on Vercel is temporary. See [Keep data permanently](#3-keep-data-permanently-recommended).
 - Maps load from OpenFreeMap, falling back to OpenStreetMap. If a network blocks both,
   all data layers are still shown, with a notice instead of the street map.

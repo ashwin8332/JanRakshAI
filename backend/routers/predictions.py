@@ -4,7 +4,7 @@ Crime Prediction & Patrol Generation Router
 Uses the XGBoost-backed ``CrimePredictionEngine`` (see services/crime_engine.py).
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -35,6 +35,8 @@ class PatrolRecommendation(BaseModel):
     recommended_officers: int
     checkpoints: List[Dict[str, Any]]
     route_coords: List[List[float]]
+    route_km: float = 0.0
+    reasons: List[str] = []
 
 
 class DayPredictionResponse(BaseModel):
@@ -96,6 +98,10 @@ def _predict_day(zones: List[Zone], target_date: date):
                 "base_risk": round(pred["base_risk"], 3),
                 "combined_risk": pred["combined_risk"],
                 "patrol_priority": round(priority, 3),
+                "top_driver": next((d["detail"] for d in pred.get("drivers", []) if d["effect"] == "up"), ""),
+                "drivers": pred.get("drivers", [])[:4],
+                "likely_crimes": pred.get("likely_crimes", [])[:3],
+                "basis": pred.get("basis", ""),
             }
             slot_preds.append(item)
             all_predictions.append(item)
@@ -176,6 +182,8 @@ def generate_and_save_patrols(
                 "ai_generated": True, "prediction_date": str(target_date), "time_slot": rec["time_slot"],
                 "assigned_zones": rec["assigned_zones"], "predicted_crimes": rec["predicted_crimes"],
                 "risk_score": rec["total_risk_score"], "route_coords": rec["route_coords"],
+                "route_km": rec.get("route_km"), "reasons": rec.get("reasons", []),
+                "recommended_officers": rec["recommended_officers"],
             },
             checkpoints=rec["checkpoints"],
             total_checkpoints=len(rec["checkpoints"]),
@@ -225,6 +233,11 @@ def get_zone_timeline(zone_id: str, date_str: Optional[str] = None, db: Session 
             "confidence": round(pred["confidence"], 3),
             "risk_level": pred["risk_level"],
             "combined_risk": round(pred["combined_risk"], 3),
+            "drivers": pred.get("drivers", []),
+            "likely_crimes": pred.get("likely_crimes", []),
+            "components": pred.get("components", {}),
+            "history": pred.get("history", {}),
+            "basis": pred.get("basis", ""),
         })
     return {
         "zone_id": zone.id, "zone_name": zone.name, "date": str(target_date),
@@ -244,3 +257,22 @@ def get_prediction_stats():
         "time_slots": len(engine.TIME_SLOTS),
         "zone_stats_loaded": bool(engine.artifacts.get("zone_hour_subtypes")),
     }
+
+
+@router.get("/outlook")
+def get_outlook(hours: int = Query(4, ge=1, le=12), limit: int = Query(6, ge=1, le=30), db: Session = Depends(get_db)):
+    """Riskiest zones over the next few hours, why, and whether a patrol covers them."""
+    from services.assistant import _covered_zone_ids, _upcoming_risk
+
+    covered = _covered_zone_ids(db)
+    rows = []
+    for z, p, hour in _upcoming_risk(db, hours=hours, limit=30)[:limit]:
+        rows.append({
+            "zoneId": z.id, "zoneName": z.name, "zoneType": z.type, "hour": hour, "time": f"{hour:02d}:00",
+            "riskLevel": p["risk_level"], "combinedRisk": p["combined_risk"], "confidence": p["confidence"],
+            "predictedCategory": p["predicted_category"], "likelyCrimes": p.get("likely_crimes", [])[:3],
+            "drivers": p.get("drivers", [])[:4], "basis": p.get("basis", ""), "covered": z.id in covered,
+        })
+    gaps = [r for r in rows if not r["covered"] and r["riskLevel"] in ("High", "Critical")]
+    return {"generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"), "hours": hours, "zones": rows,
+            "coverageGaps": [g["zoneName"] for g in gaps]}

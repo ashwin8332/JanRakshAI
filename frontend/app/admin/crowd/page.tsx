@@ -1,303 +1,402 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
-import {
-  Users,
-  TrendingUp,
-  AlertTriangle,
-  MapPin,
-  RefreshCw,
-  Activity,
-  BarChart3,
-  Clock,
-  Zap,
-  Eye,
-} from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { crowdAPI, errorMessage } from "@/lib/api"
-import { toast } from "sonner"
-
-/* ─── Types ─────────────────────────────────────────── */
-interface ZoneCrowd {
-  zoneId: string
-  zoneName: string
-  zoneType: string
-  lat: number
-  lng: number
-  density: number
-  estimatedCount: number
-  riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL"
-  confidence: number
-  factors: string[]
-}
+import React, { useCallback, useEffect, useMemo, useState } from "react"
+import { CalendarPlus, Megaphone, RadioTower, RefreshCw, Trash2, Users } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid, GridSpan } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { IconButton } from "@astryxdesign/core/IconButton"
+import { Icon } from "@astryxdesign/core/Icon"
+import { Table, proportional, pixel, type TableColumn } from "@astryxdesign/core/Table"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog"
+import { TextInput } from "@astryxdesign/core/TextInput"
+import { TextArea } from "@astryxdesign/core/TextArea"
+import { NumberInput } from "@astryxdesign/core/NumberInput"
+import { Selector } from "@astryxdesign/core/Selector"
+import { DateInput } from "@astryxdesign/core/DateInput"
+import { TimeInput, type ISOTimeString } from "@astryxdesign/core/TimeInput"
+import type { ISODateString } from "@astryxdesign/core/Calendar"
+import { Token } from "@astryxdesign/core/Token"
+import { Spinner } from "@astryxdesign/core/Spinner"
+import { Divider } from "@astryxdesign/core/Divider"
+import { BasisNote, CardsSkeleton, DriverList, EmptyState, ErrorState, LevelToken, Page, PageSection, StatCard } from "@/components/page-states"
+import { RiskTimeline } from "@/components/risk-timeline"
+import { crowdAPI, crowdEventsAPI, errorMessage, zonesAPI } from "@/lib/api"
+import { useSession } from "@/lib/auth"
+import { formatDateTime, percent, titleCase } from "@/lib/format"
+import { toast } from "@/lib/notify"
+import type { Zone } from "@/app/api/index"
+import type { CrowdEstimate, CrowdEvent } from "@/types/ai"
 
 interface CrowdStats {
   totalZones: number
-  averageDensity: number
-  maxDensity: number
-  riskBreakdown: { CRITICAL: number; HIGH: number; MEDIUM: number; LOW: number }
-  timestamp: string
-  totalReadings: number
+  estimatedPeople: number
+  riskBreakdown: Record<string, number>
+  zonesWithFieldReports: number
+  zonesWithEvents: number
 }
 
-/* ─── helpers ──────────────────────────────────────── */
-const RISK_STYLES: Record<string, string> = {
-  CRITICAL: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30",
-  HIGH: "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30",
-  MEDIUM: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
-  LOW: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+interface ForecastHour extends CrowdEstimate {
+  hour: number
+  time: string
 }
 
-const DENSITY_BAR_COLOR = (d: number) =>
-  d >= 0.8 ? "bg-red-500" : d >= 0.6 ? "bg-orange-500" : d >= 0.4 ? "bg-yellow-500" : "bg-emerald-500"
-
-function StatCard({ icon: Icon, label, value, sub, color = "indigo" }: {
-  icon: React.ElementType; label: string; value: string | number; sub?: string; color?: string
-}) {
-  const colors: Record<string, string> = {
-    indigo: "bg-indigo-500/10 text-indigo-400",
-    orange: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
-    red: "bg-red-500/10 text-red-600 dark:text-red-400",
-    emerald: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  }
-  return (
-    <Card className="bg-card border-border">
-      <CardContent className="p-5">
-        <div className="flex items-start justify-between mb-3">
-          <p className="text-sm text-muted-foreground">{label}</p>
-          <div className={`p-2 rounded-lg ${colors[color]}`}>
-            <Icon className="h-4 w-4" />
-          </div>
-        </div>
-        <p className="text-2xl font-bold text-foreground">{value}</p>
-        {sub && <p className="text-xs text-muted-foreground mt-1">{sub}</p>}
-      </CardContent>
-    </Card>
-  )
+interface Forecast {
+  zoneId: string
+  zoneName: string
+  date: string
+  holiday: string | null
+  capacity: number
+  areaHectares: number
+  peak: { time: string; density: number; estimatedCount: number; riskLevel: string }
+  events: CrowdEvent[]
+  forecast: ForecastHour[]
 }
 
-/* ─── Page ──────────────────────────────────────────── */
-export default function CrowdMonitoringPage() {
-  const [zones, setZones] = useState<ZoneCrowd[]>([])
+const REPORT_LEVELS = [
+  { value: "0.25", label: "Quiet" },
+  { value: "0.5", label: "Moderate" },
+  { value: "0.75", label: "Busy" },
+  { value: "0.95", label: "Packed" },
+  { value: "1.2", label: "Overfull" },
+]
+
+const BASIS_TOKEN: Record<string, { label: string; color: "green" | "purple" | "gray" }> = {
+  field: { label: "Field report", color: "green" },
+  event: { label: "Planned event", color: "purple" },
+  model: { label: "Typical day", color: "gray" },
+}
+
+export default function CrowdPage() {
+  const session = useSession()
+  const isAdmin = session?.user.role === "ADMIN"
+  const [rows, setRows] = useState<CrowdEstimate[]>([])
   const [stats, setStats] = useState<CrowdStats | null>(null)
-  const [alerts, setAlerts] = useState<ZoneCrowd[]>([])
+  const [events, setEvents] = useState<CrowdEvent[]>([])
+  const [zones, setZones] = useState<Zone[]>([])
   const [loading, setLoading] = useState(true)
-  const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
-  const [selectedZone, setSelectedZone] = useState<ZoneCrowd | null>(null)
-  const [forecast, setForecast] = useState<any[]>([])
-  const [forecastLoading, setForecastLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [addingEvent, setAddingEvent] = useState(false)
 
-  const fetchAll = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true)
+    setError(null)
     try {
-      const [zData, sData, aData] = await Promise.all([
-        crowdAPI.getCurrentAll(),
-        crowdAPI.getStats(),
-        crowdAPI.getAlerts(),
-      ])
-      setZones(Array.isArray(zData) ? zData : [])
-      setStats(sData ?? null)
-      setAlerts(Array.isArray(aData) ? aData : [])
-      setLastRefresh(new Date())
+      const [r, s, e, z] = await Promise.all([crowdAPI.getCurrentAll(), crowdAPI.getStats(), crowdEventsAPI.list(), zonesAPI.getAll()])
+      setRows(r)
+      setStats(s)
+      setEvents(e)
+      setZones(z)
+      setSelectedId((cur) => cur ?? r[0]?.zoneId ?? null)
     } catch (err) {
-      toast.error(errorMessage(err, "Could not load crowd data."))
+      setError(errorMessage(err, "Could not load crowd estimates."))
     } finally {
       setLoading(false)
     }
   }, [])
 
-  const loadForecast = async (zone: ZoneCrowd) => {
-    setSelectedZone(zone)
-    setForecastLoading(true)
+  useEffect(() => {
+    load()
+    const id = setInterval(() => document.visibilityState === "visible" && load(), 120_000)
+    return () => clearInterval(id)
+  }, [load])
+
+  const selected = rows.find((r) => r.zoneId === selectedId) ?? null
+  const busy = rows.filter((r) => r.riskLevel === "HIGH" || r.riskLevel === "CRITICAL")
+
+  const removeEvent = async (ev: CrowdEvent) => {
+    if (!confirm(`Delete "${ev.name}"?`)) return
     try {
-      const data = await crowdAPI.getZoneForecast(zone.zoneId)
-      setForecast(data.forecast ?? [])
+      await crowdEventsAPI.remove(ev.id)
+      toast.success("Event deleted")
+      load()
     } catch (err) {
-      setForecast([])
-      toast.error(errorMessage(err, "Could not load the forecast."))
-    } finally {
-      setForecastLoading(false)
+      toast.error(errorMessage(err))
     }
   }
 
+  return (
+    <Page
+      title="Crowd"
+      description="How full each zone is right now, what is driving it, and the events that will change it."
+      actions={
+        <>
+          <Button label="Refresh" variant="secondary" size="sm" icon={<Icon icon={RefreshCw} size="sm" />} isLoading={loading && rows.length > 0} onClick={load} />
+          {isAdmin && <Button label="Add event" variant="primary" size="sm" icon={<Icon icon={CalendarPlus} size="sm" />} onClick={() => setAddingEvent(true)} />}
+        </>
+      }
+    >
+      {error && !rows.length ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : loading && !rows.length ? (
+        <CardsSkeleton count={4} />
+      ) : (
+        <>
+          <Grid columns={{ minWidth: 150, repeat: "fit" }} gap={4}>
+            <StatCard label="People out now" value={(stats?.estimatedPeople ?? 0).toLocaleString("en-IN")} hint={`Across ${stats?.totalZones ?? 0} zones`} icon={Users} />
+            <StatCard label="Busy zones" value={busy.length} hint="At 70% of comfortable capacity or more" icon={Megaphone} tone={busy.length ? "orange" : "green"} />
+            <StatCard label="Field reports" value={stats?.zonesWithFieldReports ?? 0} hint="Zones reported in the last 90 min" icon={RadioTower} tone="teal" />
+            <StatCard label="Events" value={events.length} hint={events.length ? `Next: ${events[0].name}` : "None planned"} icon={CalendarPlus} tone="purple" />
+          </Grid>
+
+          <Grid columns={1} gap={6} className="lg:grid-cols-5">
+            <GridSpan className="lg:col-span-2">
+              <Card padding={0}>
+                <VStack gap={0}>
+                  <VStack gap={0.5} padding={4}>
+                    <Heading level={3}>Zones</Heading>
+                    <Text type="supporting">Busiest first. Select a zone for its forecast and to report what you see.</Text>
+                  </VStack>
+                  <ZoneTable rows={rows} selectedId={selectedId} onSelect={setSelectedId} />
+                </VStack>
+              </Card>
+            </GridSpan>
+            <GridSpan className="lg:col-span-3">
+              {selected ? <ZonePanel row={selected} onReported={load} /> : <EmptyState icon={Users} title="Select a zone" />}
+            </GridSpan>
+          </Grid>
+
+          <PageSection title="Planned events" description="Expected attendance is spread over the zone's capacity while the event runs, and half of it in the hour before and after.">
+            {events.length === 0 ? (
+              <EmptyState icon={CalendarPlus} title="No upcoming events" description={isAdmin ? "Add festivals, rallies, matches or processions so the forecast accounts for them." : "Administrators add events here."} />
+            ) : (
+              <Card padding={0}>
+                <EventsTable events={events} canDelete={isAdmin} onDelete={removeEvent} />
+              </Card>
+            )}
+          </PageSection>
+        </>
+      )}
+      <EventDialog open={addingEvent} onOpenChange={setAddingEvent} zones={zones} onCreated={load} />
+    </Page>
+  )
+}
+
+interface ZoneRow extends Record<string, unknown> {
+  id: string
+  row: CrowdEstimate
+}
+
+function ZoneTable({ rows, selectedId, onSelect }: { rows: CrowdEstimate[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const data: ZoneRow[] = rows.map((r) => ({ id: r.zoneId, row: r }))
+  const columns: TableColumn<ZoneRow>[] = [
+    {
+      key: "zone",
+      header: "Zone",
+      width: proportional(1, { minWidth: 130 }),
+      renderCell: ({ row }) => (
+        <Button
+          label={row.zoneName}
+          variant="ghost"
+          size="sm"
+          onClick={() => onSelect(row.zoneId)}
+          aria-current={row.zoneId === selectedId ? "true" : undefined}
+        />
+      ),
+    },
+    { key: "level", header: "Now", width: pixel(130), renderCell: ({ row }) => <LevelToken level={row.riskLevel} suffix={percent(row.density)} /> },
+    {
+      key: "people",
+      header: "People",
+      width: pixel(110),
+      align: "end",
+      renderCell: ({ row }) => <Text type="body" hasTabularNumbers>{row.estimatedCount.toLocaleString("en-IN")}</Text>,
+    },
+  ]
+  return <Table<ZoneRow> data={data} columns={columns} idKey="id" density="compact" hasHover />
+}
+
+function ZonePanel({ row, onReported }: { row: CrowdEstimate; onReported: () => void }) {
+  const [forecast, setForecast] = useState<Forecast | null>(null)
+  const [level, setLevel] = useState("0.75")
+  const [sending, setSending] = useState(false)
+  const hour = new Date().getHours()
+
   useEffect(() => {
-    fetchAll()
-    const interval = setInterval(fetchAll, 60_000)
-    return () => clearInterval(interval)
-  }, [fetchAll])
+    let alive = true
+    setForecast(null)
+    crowdAPI.getZoneForecast(row.zoneId).then((f) => alive && setForecast(f)).catch(() => alive && setForecast(null))
+    return () => {
+      alive = false
+    }
+  }, [row.zoneId, row.density])
+
+  const report = async () => {
+    setSending(true)
+    try {
+      await crowdAPI.submitReading(row.zoneId, Number(level))
+      toast.success(`Report saved for ${row.zoneName}. It overrides the model for the next 90 minutes.`)
+      onReported()
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const basis = BASIS_TOKEN[row.basis] ?? BASIS_TOKEN.model
+  return (
+    <Card>
+      <VStack gap={5}>
+        <HStack gap={2} vAlign="center" wrap="wrap" hAlign="between">
+          <VStack gap={1}>
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Heading level={2}>{row.zoneName}</Heading>
+              <LevelToken level={row.riskLevel} size="md" suffix={percent(row.density)} />
+              <Token label={basis.label} color={basis.color} size="sm" />
+            </HStack>
+            <Text type="supporting">
+              About {row.estimatedCount.toLocaleString("en-IN")} people now, of a comfortable capacity of {row.capacity.toLocaleString("en-IN")}
+            </Text>
+          </VStack>
+        </HStack>
+
+        <PageSection title="Today, hour by hour" description={forecast ? `Peak around ${forecast.peak.time}: about ${forecast.peak.estimatedCount.toLocaleString("en-IN")} people.${forecast.holiday ? ` ${forecast.holiday}.` : ""}` : undefined}>
+          {!forecast ? (
+            <Spinner label="Loading forecast" />
+          ) : (
+            <RiskTimeline
+              label={`Crowd by hour in ${row.zoneName}`}
+              currentHour={hour}
+              max={1.2}
+              points={forecast.forecast.map((f) => ({ hour: f.hour, value: f.density, level: f.riskLevel }))}
+            />
+          )}
+        </PageSection>
+
+        <Grid columns={{ minWidth: 260, repeat: "fit" }} gap={6}>
+          <VStack gap={3}>
+            <Heading level={4}>Why</Heading>
+            <DriverList drivers={row.drivers} max={6} dense />
+            <BasisNote>{row.basisText}</BasisNote>
+          </VStack>
+          <VStack gap={4}>
+            <VStack gap={3}>
+              <Heading level={4}>Report what you see</Heading>
+              <SegmentedControl label="Crowd level" value={level} onChange={setLevel} size="sm" layout="fill">
+                {REPORT_LEVELS.map((l) => <SegmentedControlItem key={l.value} value={l.value} label={l.label} />)}
+              </SegmentedControl>
+              <Button label="Submit report" variant="primary" isLoading={sending} onClick={report} />
+              <Text type="supporting">Reports from officers on the ground replace the model estimate for 90 minutes.</Text>
+            </VStack>
+            <Divider />
+            <MetadataList columns={2}>
+              <MetadataListItem label="Area">{row.areaHectares} ha</MetadataListItem>
+              <MetadataListItem label="Capacity">{row.capacity.toLocaleString("en-IN")} people</MetadataListItem>
+              <MetadataListItem label="Kind of area">{titleCase(row.zoneType)}</MetadataListItem>
+              <MetadataListItem label="Confidence">{percent(row.confidence)}</MetadataListItem>
+            </MetadataList>
+            <Text type="supporting">Capacity is the zone&apos;s open public space at one person per square metre, the most people can comfortably move through.</Text>
+          </VStack>
+        </Grid>
+      </VStack>
+    </Card>
+  )
+}
+
+interface EventRow extends Record<string, unknown> {
+  id: string
+  ev: CrowdEvent
+}
+
+function EventsTable({ events, canDelete, onDelete }: { events: CrowdEvent[]; canDelete: boolean; onDelete: (ev: CrowdEvent) => void }) {
+  const data: EventRow[] = events.map((ev) => ({ id: ev.id, ev }))
+  const columns: TableColumn<EventRow>[] = [
+    { key: "name", header: "Event", width: proportional(2, { minWidth: 160 }), renderCell: ({ ev }) => <VStack gap={0}><Text type="label">{ev.name}</Text>{ev.notes && <Text type="supporting">{ev.notes}</Text>}</VStack> },
+    { key: "zone", header: "Zone", width: proportional(1, { minWidth: 120 }), renderCell: ({ ev }) => ev.zoneName ?? "-" },
+    { key: "when", header: "When", width: proportional(1, { minWidth: 200 }), renderCell: ({ ev }) => `${formatDateTime(ev.startTime)} to ${formatDateTime(ev.endTime)}` },
+    { key: "people", header: "Expected", width: pixel(110), align: "end", renderCell: ({ ev }) => <Text type="body" hasTabularNumbers>{ev.expectedAttendance.toLocaleString("en-IN")}</Text> },
+    ...(canDelete
+      ? [{
+          key: "actions",
+          header: "",
+          width: pixel(56),
+          align: "end" as const,
+          renderCell: ({ ev }: EventRow) => <IconButton label={`Delete ${ev.name}`} variant="ghost" size="sm" icon={<Icon icon={Trash2} size="sm" />} onClick={() => onDelete(ev)} />,
+        }]
+      : []),
+  ]
+  return <Table<EventRow> data={data} columns={columns} idKey="id" density="compact" verticalAlign="top" />
+}
+
+function EventDialog({ open, onOpenChange, zones, onCreated }: { open: boolean; onOpenChange: (o: boolean) => void; zones: Zone[]; onCreated: () => void }) {
+  const [name, setName] = useState("")
+  const [zoneId, setZoneId] = useState("")
+  const [day, setDay] = useState<ISODateString | undefined>(undefined)
+  const [start, setStart] = useState<ISOTimeString | undefined>(undefined)
+  const [endDay, setEndDay] = useState<ISODateString | undefined>(undefined)
+  const [end, setEnd] = useState<ISOTimeString | undefined>(undefined)
+  const [people, setPeople] = useState<number | null>(null)
+  const [notes, setNotes] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [tried, setTried] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setName("")
+    setZoneId("")
+    setDay(undefined)
+    setStart(undefined)
+    setEndDay(undefined)
+    setEnd(undefined)
+    setPeople(null)
+    setNotes("")
+    setTried(false)
+  }, [open])
+
+  const startIso = day && start ? `${day}T${start.slice(0, 5)}` : ""
+  const endIso = (endDay ?? day) && end ? `${endDay ?? day}T${end.slice(0, 5)}` : ""
+  const errors = useMemo(() => ({
+    name: !name.trim() ? "Give the event a name." : "",
+    zone: !zoneId ? "Choose the zone." : "",
+    start: !startIso ? "Choose when it starts." : "",
+    end: !endIso ? "Choose when it ends." : startIso && endIso <= startIso ? "It must end after it starts." : "",
+    people: !people || people < 1 ? "Enter the expected attendance." : "",
+  }), [name, zoneId, startIso, endIso, people])
+  const err = (k: keyof typeof errors) => (tried && errors[k] ? { type: "error" as const, message: errors[k] } : undefined)
+
+  const submit = async () => {
+    setTried(true)
+    if (Object.values(errors).some(Boolean)) return
+    setSaving(true)
+    try {
+      await crowdEventsAPI.create({ name: name.trim(), zoneId, startTime: startIso, endTime: endIso, expectedAttendance: people!, notes: notes.trim() || undefined })
+      toast.success("Event added. The crowd forecast now includes it.")
+      onOpenChange(false)
+      onCreated()
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
-    <div className="space-y-6 p-4 lg:p-6 text-foreground">
-
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Activity className="h-6 w-6 text-orange-600 dark:text-orange-400" />
-            Crowd Density Monitor
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            AI-driven real-time crowd density predictions across all zones
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-muted-foreground flex items-center gap-1">
-            <Clock className="h-3.5 w-3.5" />
-            {lastRefresh ? `Refreshed ${lastRefresh.toLocaleTimeString()}` : "Loading…"}
-          </span>
-          <Button
-            onClick={fetchAll}
-            disabled={loading}
-            size="sm"
-            variant="outline"
-            className="border-border text-foreground/80 hover:text-foreground hover:bg-muted gap-2"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-        </div>
-      </div>
-
-      {/* Stats Row */}
-      {stats && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard icon={MapPin} label="Total Zones" value={stats.totalZones} sub="active coverage" color="indigo" />
-          <StatCard icon={Users} label="Avg Density" value={`${(stats.averageDensity * 100).toFixed(1)}%`} sub="across all zones" color="orange" />
-          <StatCard icon={TrendingUp} label="Peak Density" value={`${(stats.maxDensity * 100).toFixed(1)}%`} sub="highest zone" color="red" />
-          <StatCard icon={AlertTriangle} label="High Risk Zones" value={stats.riskBreakdown.CRITICAL + stats.riskBreakdown.HIGH} sub={`${stats.riskBreakdown.CRITICAL} critical`} color="red" />
-        </div>
-      )}
-
-      {/* Risk Breakdown strip */}
-      {stats && (
-        <div className="grid grid-cols-4 gap-3">
-          {(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((r) => (
-            <div key={r} className={`rounded-xl border px-4 py-3 ${RISK_STYLES[r]}`}>
-              <p className="text-xs font-semibold uppercase tracking-wider opacity-70">{r}</p>
-              <p className="text-2xl font-bold mt-0.5">{stats.riskBreakdown[r]}</p>
-              <p className="text-xs opacity-60">zones</p>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Active Alerts */}
-      {alerts.length > 0 && (
-        <Card className="bg-red-500/10 border-red-500/20">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-semibold text-red-600 dark:text-red-400 flex items-center gap-2">
-              <Zap className="h-4 w-4" /> Active Crowd Alerts ({alerts.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {alerts.slice(0, 5).map((a) => (
-              <div key={a.zoneId} className="flex items-center justify-between py-2 border-b border-border last:border-0">
-                <div className="flex items-center gap-3">
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded border ${RISK_STYLES[a.riskLevel]}`}>{a.riskLevel}</span>
-                  <div>
-                    <p className="text-sm font-medium text-foreground">{a.zoneName}</p>
-                    <p className="text-xs text-muted-foreground">{a.factors.slice(0, 2).join(" · ")}</p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <p className="text-sm font-bold text-foreground">{(a.density * 100).toFixed(0)}%</p>
-                  <p className="text-xs text-muted-foreground">~{a.estimatedCount.toLocaleString()} people</p>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Main layout: zone list + forecast */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        {/* Zone list */}
-        <div className="lg:col-span-2">
-          <Card className="bg-card border-border">
-            <CardHeader>
-              <CardTitle className="text-base text-foreground flex items-center gap-2">
-                <BarChart3 className="h-5 w-5 text-indigo-400" />
-                All Zones — Current Density
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
-              {loading ? (
-                <div className="flex items-center justify-center h-32 text-muted-foreground text-sm">Loading zones…</div>
-              ) : zones.map((z) => (
-                <button
-                  key={z.zoneId}
-                  onClick={() => loadForecast(z)}
-                  className={`w-full text-left rounded-xl p-3 transition-all duration-200 hover:bg-muted ${selectedZone?.zoneId === z.zoneId ? "bg-muted ring-1 ring-indigo-500/40" : "bg-muted/60"}`}
-                >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${RISK_STYLES[z.riskLevel]}`}>{z.riskLevel}</span>
-                      <span className="text-sm font-medium text-foreground truncate max-w-[180px]">{z.zoneName}</span>
-                      <span className="text-xs text-muted-foreground">{z.zoneType}</span>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="text-xs text-muted-foreground">{(z.density * 100).toFixed(0)}%</span>
-                      <Eye className="h-3.5 w-3.5 text-indigo-400 opacity-0 group-hover:opacity-100" />
-                    </div>
-                  </div>
-                  <div className="w-full bg-muted rounded-full h-1.5">
-                    <div
-                      className={`h-1.5 rounded-full transition-all duration-500 ${DENSITY_BAR_COLOR(z.density)}`}
-                      style={{ width: `${z.density * 100}%` }}
-                    />
-                  </div>
-                  {z.factors.length > 0 && (
-                    <p className="text-[10px] text-muted-foreground mt-1">{z.factors.slice(0, 2).join(" · ")}</p>
-                  )}
-                </button>
-              ))}
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Forecast panel */}
-        <div className="lg:col-span-1">
-          <Card className="bg-card border-border h-full">
-            <CardHeader>
-              <CardTitle className="text-base text-foreground flex items-center gap-2">
-                <TrendingUp className="h-5 w-5 text-orange-600 dark:text-orange-400" />
-                24h Forecast
-              </CardTitle>
-              {selectedZone && (
-                <p className="text-xs text-muted-foreground mt-0.5 truncate">{selectedZone.zoneName}</p>
-              )}
-            </CardHeader>
-            <CardContent>
-              {!selectedZone ? (
-                <div className="flex flex-col items-center justify-center h-48 text-muted-foreground text-sm gap-2">
-                  <BarChart3 className="h-8 w-8 opacity-50" />
-                  <p>Select a zone to view forecast</p>
-                </div>
-              ) : forecastLoading ? (
-                <div className="flex items-center justify-center h-48 text-muted-foreground text-sm">Loading forecast…</div>
-              ) : (
-                <div className="space-y-1 max-h-[420px] overflow-y-auto">
-                  {forecast.map((f: any) => (
-                    <div key={f.hour} className="flex items-center gap-2 py-1">
-                      <span className="text-xs text-muted-foreground w-12 shrink-0 font-mono">{f.time}</span>
-                      <div className="flex-1 bg-muted rounded-full h-2">
-                        <div
-                          className={`h-2 rounded-full ${DENSITY_BAR_COLOR(f.density)}`}
-                          style={{ width: `${f.density * 100}%` }}
-                        />
-                      </div>
-                      <span className="text-xs text-muted-foreground w-9 text-right font-mono">{(f.density * 100).toFixed(0)}%</span>
-                      <span className={`text-[10px] font-semibold w-14 text-right ${f.riskLevel === "CRITICAL" ? "text-red-600 dark:text-red-400" : f.riskLevel === "HIGH" ? "text-orange-600 dark:text-orange-400" : f.riskLevel === "MEDIUM" ? "text-yellow-600 dark:text-yellow-400" : "text-emerald-600 dark:text-emerald-400"}`}>{f.riskLevel}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
-    </div>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560} purpose="form">
+      <DialogHeader title="Add a planned event" subtitle="Festivals, processions, rallies, matches: anything that brings a crowd." onOpenChange={onOpenChange} />
+      <VStack gap={4}>
+        <TextInput label="Name" placeholder="Ganesh visarjan procession" value={name} onChange={setName} status={err("name")} />
+        <Selector label="Zone" value={zoneId} onChange={setZoneId} hasSearch placeholder="Choose a zone" options={zones.map((z) => ({ value: z.id, label: z.name }))} status={err("zone")} />
+        <HStack gap={3} wrap="wrap">
+          <DateInput label="Starts on" value={day} onChange={setDay} status={err("start")} />
+          <TimeInput label="at" value={start} onChange={setStart} hourFormat="24h" />
+        </HStack>
+        <HStack gap={3} wrap="wrap">
+          <DateInput label="Ends on" description="Leave empty if the same day" value={endDay} onChange={setEndDay} isOptional />
+          <TimeInput label="at" value={end} onChange={setEnd} hourFormat="24h" status={err("end")} />
+        </HStack>
+        <NumberInput label="Expected attendance" value={people} onChange={setPeople} status={err("people")} />
+        <TextArea label="Notes" value={notes} onChange={setNotes} rows={2} isOptional placeholder="Route, organiser contact, police arrangements" />
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" variant="secondary" onClick={() => onOpenChange(false)} />
+          <Button label="Add event" variant="primary" isLoading={saving} onClick={submit} />
+        </HStack>
+      </VStack>
+    </Dialog>
   )
 }

@@ -1,60 +1,50 @@
 "use client"
 
 import React, { useMemo, useState } from "react"
-import { toast } from "sonner"
-import { KeyRound, Loader2, MoreVertical, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserCheck, UserX, Users } from "lucide-react"
-import { Card, CardContent } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { EmptyState, ErrorState, ListSkeleton, PageHeader, StatCard } from "@/components/page-states"
+import { KeyRound, RefreshCw, Search, ShieldCheck, Trash2, UserCheck, UserPlus, Users, UserX } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { Avatar } from "@astryxdesign/core/Avatar"
+import { Token } from "@astryxdesign/core/Token"
+import { Table, proportional, pixel, type TableColumn } from "@astryxdesign/core/Table"
+import { TextInput } from "@astryxdesign/core/TextInput"
+import { Selector } from "@astryxdesign/core/Selector"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { MoreMenu } from "@astryxdesign/core/MoreMenu"
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog"
+import { AlertDialog } from "@astryxdesign/core/AlertDialog"
+import { Banner } from "@astryxdesign/core/Banner"
+import { CardsSkeleton, EmptyState, ErrorState, ListSkeleton, Page, StatCard, StatusToken } from "@/components/page-states"
 import { errorMessage, officersAPI } from "@/lib/api"
-import { initials, useSession } from "@/lib/auth"
-import { timeAgo, titleCase } from "@/lib/format"
+import { useSession } from "@/lib/auth"
+import { timeAgo } from "@/lib/format"
+import { toast } from "@/lib/notify"
 import { useApi } from "@/lib/use-api"
 import type { PoliceOfficer } from "@/app/api/index"
 
 type Officer = PoliceOfficer & { hasPassword?: boolean; lastLoginAt?: string | null }
 
 const EMPTY = { name: "", email: "", rank: "", badge: "", phone: "", role: "OFFICER" as "OFFICER" | "ADMIN", password: "" }
-
-const statusStyle: Record<string, string> = {
-  ACTIVE: "border-emerald-500/40 text-emerald-600 dark:text-emerald-400",
-  INVITED: "border-amber-500/40 text-amber-600 dark:text-amber-400",
-  SUSPENDED: "border-destructive/40 text-destructive",
-  INACTIVE: "border-border text-muted-foreground",
-}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 export default function OfficersManagement() {
   const session = useSession()
   const { data, error, loading, reload } = useApi<Officer[]>(() => officersAPI.getAll(), [])
   const [search, setSearch] = useState("")
   const [status, setStatus] = useState("ALL")
-  const [addOpen, setAddOpen] = useState(false)
-  const [form, setForm] = useState(EMPTY)
-  const [saving, setSaving] = useState(false)
-  const [formError, setFormError] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
   const [pwTarget, setPwTarget] = useState<Officer | null>(null)
-  const [newPassword, setNewPassword] = useState("")
   const [deleteTarget, setDeleteTarget] = useState<Officer | null>(null)
 
   const officers = data ?? []
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return officers.filter(
-      (o) =>
-        (status === "ALL" || o.status === status) &&
-        (!q || [o.name, o.email, o.badge, o.rank].some((v) => v?.toLowerCase().includes(q))),
+      (o) => (status === "ALL" || o.status === status) && (!q || [o.name, o.email, o.badge, o.rank].some((v) => v?.toLowerCase().includes(q))),
     )
   }, [officers, search, status])
 
@@ -63,35 +53,7 @@ export default function OfficersManagement() {
     active: officers.filter((o) => o.status === "ACTIVE").length,
     invited: officers.filter((o) => o.status === "INVITED").length,
     suspended: officers.filter((o) => o.status === "SUSPENDED").length,
-  }
-
-  const handleAdd = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (form.password && form.password.length < 8) {
-      setFormError("Password must be at least 8 characters.")
-      return
-    }
-    setSaving(true)
-    setFormError(null)
-    try {
-      await officersAPI.invite({
-        email: form.email.trim(),
-        name: form.name.trim() || undefined,
-        rank: form.rank.trim() || undefined,
-        badge: form.badge.trim() || undefined,
-        phone: form.phone.trim() || undefined,
-        role: form.role,
-        password: form.password || undefined,
-      })
-      toast.success(form.password ? "Officer added – they can sign in now" : "Officer added as invited – set a password to activate")
-      setAddOpen(false)
-      setForm(EMPTY)
-      reload()
-    } catch (err) {
-      setFormError(errorMessage(err))
-    } finally {
-      setSaving(false)
-    }
+    admins: officers.filter((o) => o.role === "ADMIN").length,
   }
 
   const update = async (o: Officer, patch: Record<string, unknown>, message: string) => {
@@ -102,17 +64,6 @@ export default function OfficersManagement() {
     } catch (err) {
       toast.error(errorMessage(err))
     }
-  }
-
-  const setPassword = async () => {
-    if (!pwTarget) return
-    if (newPassword.length < 8) {
-      toast.error("Password must be at least 8 characters.")
-      return
-    }
-    await update(pwTarget, { password: newPassword }, `Password set for ${pwTarget.name || pwTarget.email}`)
-    setPwTarget(null)
-    setNewPassword("")
   }
 
   const remove = async () => {
@@ -128,230 +79,229 @@ export default function OfficersManagement() {
     }
   }
 
-  return (
-    <div className="space-y-6 p-4 lg:p-6">
-      <PageHeader
-        title="Officers"
-        description="Add officers, manage access and reset passwords"
-        actions={
-          <>
-            <Button variant="outline" onClick={reload} disabled={loading}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
-            </Button>
-            <Button onClick={() => { setForm(EMPTY); setFormError(null); setAddOpen(true) }}>
-              <Plus className="mr-2 h-4 w-4" /> Add officer
-            </Button>
-          </>
-        }
-      />
-
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Total" value={stats.total} icon={<Users className="h-5 w-5" />} tone="primary" loading={!data} />
-        <StatCard label="Active" value={stats.active} icon={<UserCheck className="h-5 w-5" />} tone="success" loading={!data} />
-        <StatCard label="Invited" value={stats.invited} icon={<KeyRound className="h-5 w-5" />} tone="warning" loading={!data} />
-        <StatCard label="Suspended" value={stats.suspended} icon={<UserX className="h-5 w-5" />} tone="danger" loading={!data} />
-      </div>
-
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search by name, email, badge or rank"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-            aria-label="Search officers"
+  interface Row extends Record<string, unknown> {
+    id: string
+    o: Officer
+  }
+  const columns: TableColumn<Row>[] = [
+    {
+      key: "who",
+      header: "Officer",
+      width: proportional(2, { minWidth: 220 }),
+      renderCell: ({ o }) => (
+        <HStack gap={3} vAlign="center">
+          <Avatar name={o.name || o.email} size="md" />
+          <VStack gap={0}>
+            <HStack gap={1.5} vAlign="center">
+              <Text type="label">{o.name || "Unnamed officer"}</Text>
+              {o.id === session?.user.id && <Token label="You" size="sm" />}
+            </HStack>
+            <Text type="supporting" maxLines={1}>{o.email}</Text>
+          </VStack>
+        </HStack>
+      ),
+    },
+    { key: "rank", header: "Rank and badge", width: proportional(1, { minWidth: 150 }), renderCell: ({ o }) => [o.rank, o.badge && `Badge ${o.badge}`].filter(Boolean).join(" · ") || <Text type="supporting">Not set</Text> },
+    { key: "role", header: "Role", width: pixel(130), renderCell: ({ o }) => (o.role === "ADMIN" ? <Token label="Administrator" color="blue" size="sm" icon={<Icon icon={ShieldCheck} size="xsm" />} /> : <Token label="Officer" size="sm" />) },
+    { key: "status", header: "Status", width: pixel(110), renderCell: ({ o }) => <StatusToken status={o.status} /> },
+    { key: "login", header: "Last sign-in", width: pixel(140), renderCell: ({ o }) => <Text type="supporting">{o.lastLoginAt ? timeAgo(o.lastLoginAt) : o.hasPassword ? "Never" : "No password set"}</Text> },
+    {
+      key: "actions",
+      header: "",
+      width: pixel(56),
+      align: "end",
+      renderCell: ({ o }) => {
+        const isMe = o.id === session?.user.id
+        return (
+          <MoreMenu
+            label={`Actions for ${o.name || o.email}`}
+            alignment="end"
+            items={[
+              { id: "pw", label: o.hasPassword ? "Reset password" : "Set password", icon: KeyRound, onClick: () => setPwTarget(o) },
+              ...(isMe
+                ? []
+                : [
+                    o.status !== "ACTIVE"
+                      ? { id: "act", label: "Activate", icon: UserCheck, onClick: () => update(o, { status: "ACTIVE" }, "Officer activated") }
+                      : { id: "sus", label: "Suspend", icon: UserX, onClick: () => update(o, { status: "SUSPENDED" }, "Officer suspended") },
+                    {
+                      id: "role",
+                      label: o.role === "ADMIN" ? "Make officer" : "Make administrator",
+                      icon: ShieldCheck,
+                      onClick: () => update(o, { role: o.role === "ADMIN" ? "OFFICER" : "ADMIN" }, o.role === "ADMIN" ? "Admin rights removed" : "Promoted to administrator"),
+                    },
+                    { type: "divider" as const },
+                    { id: "del", label: "Remove", icon: Trash2, variant: "destructive" as const, onClick: () => setDeleteTarget(o) },
+                  ]),
+            ]}
           />
-        </div>
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger className="sm:w-44" aria-label="Filter by status"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">All statuses</SelectItem>
-            <SelectItem value="ACTIVE">Active</SelectItem>
-            <SelectItem value="INVITED">Invited</SelectItem>
-            <SelectItem value="SUSPENDED">Suspended</SelectItem>
-            <SelectItem value="INACTIVE">Inactive</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+        )
+      },
+    },
+  ]
 
+  return (
+    <Page
+      title="Officers"
+      description="Add officers, manage access and reset passwords."
+      actions={
+        <>
+          <Button label="Refresh" variant="secondary" size="sm" icon={<Icon icon={RefreshCw} size="sm" />} isLoading={loading && !!data} onClick={reload} />
+          <Button label="Add officer" variant="primary" size="sm" icon={<Icon icon={UserPlus} size="sm" />} onClick={() => setAdding(true)} />
+        </>
+      }
+    >
       {error && !data ? (
         <ErrorState message={error} onRetry={reload} />
       ) : !data ? (
-        <ListSkeleton rows={4} />
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={Users}
-          title={officers.length ? "No officers match your filters" : "No officers yet"}
-          description={officers.length ? "Try a different search or status." : "Add your first officer to get started."}
-        />
+        <>
+          <CardsSkeleton count={4} />
+          <ListSkeleton rows={5} />
+        </>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((o) => {
-            const isMe = o.id === session?.user.id
-            return (
-              <Card key={o.id}>
-                <CardContent className="flex items-start gap-3 p-4">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-bold text-primary">
-                    {initials(o)}
-                  </span>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate font-semibold text-foreground">{o.name || "Unnamed officer"}</p>
-                      {o.role === "ADMIN" && <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-label="Administrator" />}
-                      {isMe && <Badge variant="secondary" className="text-[10px]">You</Badge>}
-                    </div>
-                    <p className="truncate text-xs text-muted-foreground">{o.email}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {[o.rank, o.badge && `Badge ${o.badge}`].filter(Boolean).join(" · ") || "No rank set"}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Badge variant="outline" className={statusStyle[o.status] ?? ""}>{titleCase(o.status)}</Badge>
-                      <span className="text-[11px] text-muted-foreground">
-                        {o.lastLoginAt ? `Last sign-in ${timeAgo(o.lastLoginAt)}` : o.hasPassword ? "Never signed in" : "No password set"}
-                      </span>
-                    </div>
-                  </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" aria-label={`Actions for ${o.name || o.email}`}>
-                        <MoreVertical className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => { setNewPassword(""); setPwTarget(o) }}>
-                        <KeyRound className="mr-2 h-4 w-4" /> {o.hasPassword ? "Reset password" : "Set password"}
-                      </DropdownMenuItem>
-                      {!isMe && (
-                        <>
-                          {o.status !== "ACTIVE" ? (
-                            <DropdownMenuItem onSelect={() => update(o, { status: "ACTIVE" }, "Officer activated")}>
-                              <UserCheck className="mr-2 h-4 w-4" /> Activate
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem onSelect={() => update(o, { status: "SUSPENDED" }, "Officer suspended")}>
-                              <UserX className="mr-2 h-4 w-4" /> Suspend
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              update(o, { role: o.role === "ADMIN" ? "OFFICER" : "ADMIN" },
-                                o.role === "ADMIN" ? "Admin rights removed" : "Promoted to administrator")
-                            }
-                          >
-                            <ShieldCheck className="mr-2 h-4 w-4" /> {o.role === "ADMIN" ? "Make officer" : "Make admin"}
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleteTarget(o)}>
-                            <Trash2 className="mr-2 h-4 w-4" /> Remove
-                          </DropdownMenuItem>
-                        </>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </CardContent>
-              </Card>
-            )
-          })}
-        </div>
+        <>
+          <Grid columns={{ minWidth: 150, repeat: "fit" }} gap={4}>
+            <StatCard label="Total" value={stats.total} hint={`${stats.admins} administrator${stats.admins === 1 ? "" : "s"}`} icon={Users} />
+            <StatCard label="Active" value={stats.active} tone="green" />
+            <StatCard label="Invited" value={stats.invited} hint="Need a password to sign in" tone={stats.invited ? "yellow" : "default"} />
+            <StatCard label="Suspended" value={stats.suspended} tone={stats.suspended ? "red" : "default"} />
+          </Grid>
+
+          <HStack gap={3} wrap="wrap" vAlign="center">
+            <TextInput label="Search officers" isLabelHidden placeholder="Search by name, email, rank or badge" value={search} onChange={setSearch} startIcon={Search} hasClear width={340} />
+            <SegmentedControl label="Filter by status" value={status} onChange={setStatus} size="sm">
+              <SegmentedControlItem value="ALL" label="All" />
+              <SegmentedControlItem value="ACTIVE" label="Active" />
+              <SegmentedControlItem value="INVITED" label="Invited" />
+              <SegmentedControlItem value="SUSPENDED" label="Suspended" />
+            </SegmentedControl>
+          </HStack>
+
+          {filtered.length === 0 ? (
+            <EmptyState icon={Users} title={officers.length ? "No officers match" : "No officers yet"} description={officers.length ? "Clear the search or filter." : "Add your first officer."} />
+          ) : (
+            <Card padding={0}>
+              <Table<Row> data={filtered.map((o) => ({ id: o.id, o }))} columns={columns} idKey="id" hasHover />
+            </Card>
+          )}
+        </>
       )}
 
-      {/* Add officer */}
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Add officer</DialogTitle>
-            <DialogDescription>
-              Set an initial password so they can sign in right away, or leave it empty and set it later.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleAdd} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="o-name">Full name</Label>
-                <Input id="o-name" value={form.name} maxLength={120} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-              </div>
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="o-email">Email</Label>
-                <Input id="o-email" type="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="o-rank">Rank</Label>
-                <Input id="o-rank" value={form.rank} maxLength={120} placeholder="e.g. Sub-Inspector" onChange={(e) => setForm({ ...form, rank: e.target.value })} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="o-badge">Badge number</Label>
-                <Input id="o-badge" value={form.badge} maxLength={120} onChange={(e) => setForm({ ...form, badge: e.target.value })} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="o-phone">Phone</Label>
-                <Input id="o-phone" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="o-role">Role</Label>
-                <Select value={form.role} onValueChange={(v) => setForm({ ...form, role: v as "OFFICER" | "ADMIN" })}>
-                  <SelectTrigger id="o-role"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="OFFICER">Patrol officer</SelectItem>
-                    <SelectItem value="ADMIN">Administrator</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="o-password">Initial password (optional)</Label>
-                <Input id="o-password" type="password" autoComplete="new-password" minLength={8} value={form.password}
-                  placeholder="At least 8 characters" onChange={(e) => setForm({ ...form, password: e.target.value })} />
-              </div>
-            </div>
-            {formError && <p role="alert" className="text-sm text-destructive">{formError}</p>}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={saving}>
-                {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Add officer
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <AddOfficerDialog open={adding} onOpenChange={setAdding} onAdded={reload} />
+      <PasswordDialog target={pwTarget} onClose={() => setPwTarget(null)} onSave={(o, pw) => update(o, { password: pw }, `Password set for ${o.name || o.email}`).then(() => setPwTarget(null))} />
+      <AlertDialog
+        isOpen={!!deleteTarget}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title={`Remove ${deleteTarget?.name || deleteTarget?.email || "this officer"}?`}
+        description="They lose access immediately. Their past FIRs and patrol records are kept."
+        actionLabel="Remove"
+        actionVariant="destructive"
+        onAction={remove}
+      />
+    </Page>
+  )
+}
 
-      {/* Set password */}
-      <Dialog open={!!pwTarget} onOpenChange={(open) => !open && setPwTarget(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{pwTarget?.hasPassword ? "Reset password" : "Set password"}</DialogTitle>
-            <DialogDescription>
-              For {pwTarget?.name || pwTarget?.email}. Existing sessions are signed out. Share the password securely.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="new-pw">New password</Label>
-            <Input id="new-pw" type="password" autoComplete="new-password" value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)} placeholder="At least 8 characters" />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPwTarget(null)}>Cancel</Button>
-            <Button onClick={setPassword} disabled={newPassword.length < 8}>Save password</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+function AddOfficerDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpenChange: (o: boolean) => void; onAdded: () => void }) {
+  const [form, setForm] = useState(EMPTY)
+  const [tried, setTried] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [serverError, setServerError] = useState<string | null>(null)
 
-      {/* Delete confirmation */}
-      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {deleteTarget?.name || deleteTarget?.email}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              They lose access immediately. Their FIRs, complaints and patrols are kept but unassigned.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction className="bg-destructive text-white hover:bg-destructive/90" onClick={remove}>
-              Remove officer
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+  React.useEffect(() => {
+    if (open) {
+      setForm(EMPTY)
+      setTried(false)
+      setServerError(null)
+    }
+  }, [open])
+
+  const set = (k: keyof typeof EMPTY) => (v: string) => setForm((f) => ({ ...f, [k]: v }))
+  const errors = {
+    name: !form.name.trim() ? "Enter the officer's name." : "",
+    email: !EMAIL_RE.test(form.email.trim()) ? "Enter a valid email." : "",
+    password: form.password && form.password.length < 8 ? "At least 8 characters." : "",
+  }
+  const err = (k: keyof typeof errors) => (tried && errors[k] ? { type: "error" as const, message: errors[k] } : undefined)
+
+  const submit = async () => {
+    setTried(true)
+    if (Object.values(errors).some(Boolean)) return
+    setSaving(true)
+    setServerError(null)
+    try {
+      await officersAPI.invite({
+        email: form.email.trim(),
+        name: form.name.trim(),
+        rank: form.rank.trim() || undefined,
+        badge: form.badge.trim() || undefined,
+        phone: form.phone.trim() || undefined,
+        role: form.role,
+        password: form.password || undefined,
+      })
+      toast.success(form.password ? "Officer added. They can sign in now." : "Officer added as invited. Set a password to activate them.")
+      onOpenChange(false)
+      onAdded()
+    } catch (e) {
+      setServerError(errorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560} purpose="form">
+      <DialogHeader title="Add officer" subtitle="Set an initial password so they can sign in now, or leave it empty and set it later." onOpenChange={onOpenChange} />
+      <VStack gap={4}>
+        {serverError && <Banner status="error" title={serverError} collapsible={false} />}
+        <TextInput label="Full name" value={form.name} onChange={set("name")} status={err("name")} autoComplete="off" />
+        <TextInput label="Email" type="email" value={form.email} onChange={set("email")} status={err("email")} autoComplete="off" />
+        <Grid columns={{ minWidth: 200, repeat: "fit" }} gap={4}>
+          <TextInput label="Rank" value={form.rank} onChange={set("rank")} placeholder="Sub-Inspector" isOptional />
+          <TextInput label="Badge number" value={form.badge} onChange={set("badge")} isOptional />
+          <TextInput label="Phone" type="tel" value={form.phone} onChange={set("phone")} isOptional />
+          <Selector label="Role" value={form.role} onChange={(v) => setForm((f) => ({ ...f, role: v as "OFFICER" | "ADMIN" }))} options={[{ value: "OFFICER", label: "Officer (patrol app)" }, { value: "ADMIN", label: "Administrator (command centre)" }]} />
+        </Grid>
+        <TextInput label="Initial password" type="password" value={form.password} onChange={set("password")} isOptional status={err("password")} autoComplete="new-password" description="At least 8 characters." />
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" variant="secondary" onClick={() => onOpenChange(false)} />
+          <Button label="Add officer" variant="primary" isLoading={saving} onClick={submit} />
+        </HStack>
+      </VStack>
+    </Dialog>
+  )
+}
+
+function PasswordDialog({ target, onClose, onSave }: { target: Officer | null; onClose: () => void; onSave: (o: Officer, pw: string) => Promise<void> }) {
+  const [pw, setPw] = useState("")
+  const [tried, setTried] = useState(false)
+  const [saving, setSaving] = useState(false)
+  React.useEffect(() => {
+    setPw("")
+    setTried(false)
+  }, [target])
+  const invalid = pw.length < 8
+  return (
+    <Dialog isOpen={!!target} onOpenChange={(o) => !o && onClose()} width={440} purpose="form">
+      <DialogHeader title={target?.hasPassword ? "Reset password" : "Set password"} subtitle={`For ${target?.name || target?.email || ""}. Their other sessions are signed out.`} onOpenChange={(o) => !o && onClose()} />
+      <VStack gap={4}>
+        <TextInput label="New password" type="password" value={pw} onChange={setPw} autoComplete="new-password" status={tried && invalid ? { type: "error", message: "At least 8 characters." } : undefined} />
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" variant="secondary" onClick={onClose} />
+          <Button
+            label="Save password"
+            variant="primary"
+            isLoading={saving}
+            onClick={async () => {
+              setTried(true)
+              if (invalid || !target) return
+              setSaving(true)
+              await onSave(target, pw)
+              setSaving(false)
+            }}
+          />
+        </HStack>
+      </VStack>
+    </Dialog>
   )
 }

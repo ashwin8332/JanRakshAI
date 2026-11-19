@@ -1,17 +1,22 @@
 "use client"
 
 import React, { useEffect, useMemo, useState } from "react"
-import { toast } from "sonner"
-import { Loader2, MapPin, Navigation, Users, Video } from "lucide-react"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Label } from "@/components/ui/label"
-import { Progress } from "@/components/ui/progress"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import CityMap, { type LatLng, type MapMarker, type MapPolyline, type MapPolygon, zonePoints } from "@/components/city-map"
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Selector } from "@astryxdesign/core/Selector"
+import { MultiSelector } from "@astryxdesign/core/MultiSelector"
+import { ProgressBar } from "@astryxdesign/core/ProgressBar"
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { Divider } from "@astryxdesign/core/Divider"
+import CityMap, { type LatLng, type MapLegend, type MapMarker, type MapPolyline, type MapPolygon, zonePoints } from "@/components/city-map"
+import { StatusToken } from "@/components/page-states"
 import { errorMessage, patrolsAPI } from "@/lib/api"
 import { formatDateTime, timeAgo, titleCase } from "@/lib/format"
+import { toast } from "@/lib/notify"
 import type { Patrol, PoliceOfficer, Zone } from "@/app/api/index"
 
 export type PatrolDialogSection = "details" | "route" | "assign"
@@ -19,8 +24,28 @@ export type PatrolDialogSection = "details" | "route" | "assign"
 const NONE = "__none__"
 const STATUSES = ["ACTIVE", "PAUSED", "COMPLETED", "CANCELLED"] as const
 
+interface Checkpoint {
+  lat?: number
+  lng?: number
+  name?: string
+  detail?: string
+  incidents?: number
+}
+
+export const PATROL_LEGEND: MapLegend = {
+  title: "Map key",
+  items: [
+    { color: "#16a34a", label: "Stop visited", shape: "number" },
+    { color: "#2563eb", label: "Next stop", shape: "number" },
+    { color: "#64748b", label: "Stop to visit", shape: "number" },
+    { color: "#f97316", label: "Unit's last position" },
+    { color: "#2563eb", label: "Walking route, in order", shape: "line" },
+    { color: "#6366f1", label: "Patrol zone", shape: "area" },
+  ],
+}
+
 export function patrolMapLayers(patrol: Patrol | null) {
-  const checkpoints = (patrol?.checkpoints ?? []) as { lat?: number; lng?: number; name?: string }[]
+  const checkpoints = (patrol?.checkpoints ?? []) as Checkpoint[]
   const points = checkpoints
     .filter((c) => Number.isFinite(c?.lat) && Number.isFinite(c?.lng))
     .map((c) => [c.lat as number, c.lng as number] as LatLng)
@@ -30,9 +55,15 @@ export function patrolMapLayers(patrol: Patrol | null) {
       ? [{
           id: `cp-${i}`,
           position: [c.lat as number, c.lng as number] as LatLng,
-          color: i < done ? "#22c55e" : i === done ? "#3b82f6" : "#94a3b8",
-          radius: 7,
-          popup: { title: c.name || `Checkpoint ${i + 1}`, rows: [["Status", i < done ? "Visited" : i === done ? "Next" : "Pending"]] as [string, string][] },
+          color: i < done ? "#16a34a" : i === done ? "#2563eb" : "#64748b",
+          radius: 10,
+          label: String(i + 1),
+          tooltip: `Stop ${i + 1}: ${c.name || ""}`,
+          popup: {
+            title: c.name || `Stop ${i + 1}`,
+            subtitle: c.detail,
+            rows: [["Status", i < done ? "Visited" : i === done ? "Next" : "Pending"]] as [string, string][],
+          },
         }]
       : [],
   )
@@ -93,6 +124,8 @@ export default function PatrolDetailsDialog({
   if (!patrol) return null
   const total = patrol.totalCheckpoints || 0
   const done = patrol.completedCheckpoints || 0
+  const route = (patrol.routeData ?? {}) as { reasons?: string[]; route_km?: number; time_slot?: string; recommended_officers?: number; patrolType?: string }
+  const checkpoints = (patrol.checkpoints ?? []) as Checkpoint[]
 
   const save = async () => {
     setSaving(true)
@@ -113,121 +146,112 @@ export default function PatrolDetailsDialog({
     }
   }
 
-  const toggleMember = (id: string) =>
-    setTeam((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]))
+  const officerOptions = activeOfficers.map((o) => ({ value: o.id, label: o.name || o.email }))
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2">
-            <span className="font-mono">{patrol.patrolNumber}</span>
-            <Badge variant="outline">{titleCase(patrol.status)}</Badge>
-          </DialogTitle>
-          <DialogDescription>
-            {patrol.zone?.name ?? "No zone"} · started {timeAgo(patrol.startTime)}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="grid gap-3 text-sm sm:grid-cols-3">
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Navigation className="h-3.5 w-3.5" /> Checkpoints</p>
-            <p className="mt-1 font-semibold">{done}/{total || "—"}</p>
-            <Progress value={total ? (done / total) * 100 : 0} className="mt-2 h-1.5" />
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Video className="h-3.5 w-3.5" /> Body-cam</p>
-            <p className="mt-1 font-semibold">{titleCase(patrol.bodycamStatus)}</p>
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><MapPin className="h-3.5 w-3.5" /> Last location</p>
-            <p className="mt-1 font-semibold">{patrol.lastLocationUpdate ? timeAgo(patrol.lastLocationUpdate) : "Not shared yet"}</p>
-          </div>
-        </div>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={760} purpose="form">
+      <DialogHeader
+        title={`Patrol ${patrol.patrolNumber}`}
+        subtitle={`${patrol.zone?.name ?? "No zone"} · started ${timeAgo(patrol.startTime)}${route.patrolType ? ` · ${route.patrolType}` : ""}`}
+        onOpenChange={onOpenChange}
+        endContent={<StatusToken status={patrol.status} />}
+      />
+      <VStack gap={5}>
+        <Grid columns={{ minWidth: 160, repeat: "fit" }} gap={4}>
+          <VStack gap={1}>
+            <Text type="supporting">Checkpoints</Text>
+            <Text type="label">{done} of {total || "-"}</Text>
+            <ProgressBar label="Checkpoint progress" isLabelHidden value={total ? (done / total) * 100 : 0} />
+          </VStack>
+          <VStack gap={1}>
+            <Text type="supporting">Body-cam</Text>
+            <Text type="label">{titleCase(patrol.bodycamStatus)}</Text>
+          </VStack>
+          <VStack gap={1}>
+            <Text type="supporting">Last location</Text>
+            <Text type="label">{patrol.lastLocationUpdate ? timeAgo(patrol.lastLocationUpdate) : "Not shared yet"}</Text>
+          </VStack>
+          {route.route_km != null && (
+            <VStack gap={1}>
+              <Text type="supporting">Route length</Text>
+              <Text type="label">{route.route_km} km between stops</Text>
+            </VStack>
+          )}
+        </Grid>
 
         {section !== "assign" && (
-          <CityMap
-            className="h-64 sm:h-72"
-            markers={layers.markers}
-            polylines={layers.polylines}
-            polygons={layers.polygons}
-            fitToData
-            ariaLabel={`Route of patrol ${patrol.patrolNumber}`}
+          <CityMap className="h-64 sm:h-72" legend={PATROL_LEGEND} markers={layers.markers} polylines={layers.polylines} polygons={layers.polygons} fitToData ariaLabel={`Route of patrol ${patrol.patrolNumber}`} />
+        )}
+
+        {route.reasons?.length ? (
+          <VStack gap={2}>
+            <Heading level={4}>Why this patrol</Heading>
+            <List listStyle="disc" density="compact" edge="flush">
+              {route.reasons.map((r, i) => <ListItem key={i} label={<Text type="body">{r}</Text>} />)}
+            </List>
+          </VStack>
+        ) : null}
+
+        {section !== "assign" && checkpoints.length > 0 && (
+          <VStack gap={2}>
+            <Heading level={4}>Stops</Heading>
+            <List listStyle="decimal" density="compact" edge="flush" hasDividers>
+              {checkpoints.map((c, i) => (
+                <ListItem
+                  key={i}
+                  label={c.name || `Stop ${i + 1}`}
+                  description={c.detail}
+                  endContent={<StatusToken status={i < done ? "completed" : i === done ? "active" : "pending"} />}
+                />
+              ))}
+            </List>
+          </VStack>
+        )}
+
+        {(patrol.scheduledStart || patrol.scheduledEnd) && (
+          <MetadataList columns={2}>
+            {patrol.scheduledStart && <MetadataListItem label="Scheduled start">{formatDateTime(patrol.scheduledStart)}</MetadataListItem>}
+            {patrol.scheduledEnd && <MetadataListItem label="Scheduled end">{formatDateTime(patrol.scheduledEnd)}</MetadataListItem>}
+          </MetadataList>
+        )}
+
+        <Divider />
+
+        <VStack gap={4}>
+          <Heading level={4}>Assignment</Heading>
+          <Grid columns={{ minWidth: 200, repeat: "fit" }} gap={4}>
+            <Selector label="Status" value={status} onChange={setStatus} options={STATUSES.map((s) => ({ value: s, label: titleCase(s) }))} />
+            <Selector
+              label="Zone"
+              value={zoneId}
+              onChange={setZoneId}
+              hasSearch
+              options={[{ value: NONE, label: "No zone" }, ...zones.map((z) => ({ value: z.id, label: z.name }))]}
+            />
+            <Selector
+              label="Lead officer"
+              value={lead}
+              onChange={setLead}
+              options={[{ value: NONE, label: "No lead officer" }, ...officerOptions]}
+            />
+          </Grid>
+          <MultiSelector
+            label="Team"
+            description={activeOfficers.length ? "The lead officer is always part of the team." : "No active officers available."}
+            options={officerOptions}
+            value={team.filter((id) => id !== lead)}
+            onChange={setTeam}
+            triggerDisplay="badges"
+            hasSearch
+            isDisabled={!activeOfficers.length}
           />
-        )}
+        </VStack>
 
-        {patrol.scheduledStart && (
-          <p className="text-xs text-muted-foreground">
-            Scheduled {formatDateTime(patrol.scheduledStart)}{patrol.scheduledEnd ? ` – ${formatDateTime(patrol.scheduledEnd)}` : ""}
-          </p>
-        )}
-
-        <div className="space-y-4 rounded-xl border border-border p-4">
-          <p className="flex items-center gap-2 text-sm font-semibold"><Users className="h-4 w-4 text-primary" /> Assignment</p>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label>Status</Label>
-              <Select value={status} onValueChange={setStatus}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {STATUSES.map((s) => <SelectItem key={s} value={s}>{titleCase(s)}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Zone</Label>
-              <Select value={zoneId} onValueChange={setZoneId}>
-                <SelectTrigger><SelectValue placeholder="Select zone" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>No zone</SelectItem>
-                  {zones.map((z) => <SelectItem key={z.id} value={z.id}>{z.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Lead officer</Label>
-              <Select value={lead} onValueChange={setLead}>
-                <SelectTrigger><SelectValue placeholder="Select officer" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>No lead officer</SelectItem>
-                  {activeOfficers.map((o) => <SelectItem key={o.id} value={o.id}>{o.name || o.email}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Team members</Label>
-            {activeOfficers.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No active officers available.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {activeOfficers.map((o) => {
-                  const on = team.includes(o.id) || lead === o.id
-                  return (
-                    <button
-                      key={o.id}
-                      type="button"
-                      onClick={() => toggleMember(o.id)}
-                      disabled={lead === o.id}
-                      aria-pressed={on}
-                      className={`rounded-full border px-3 py-1 text-xs transition-colors ${on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-secondary"}`}
-                    >
-                      {o.name || o.email}
-                    </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
-          <Button onClick={save} disabled={saving}>
-            {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Save changes
-          </Button>
-        </DialogFooter>
-      </DialogContent>
+        <HStack gap={2} hAlign="end">
+          <Button label="Close" variant="secondary" onClick={() => onOpenChange(false)} />
+          <Button label="Save changes" variant="primary" isLoading={saving} onClick={save} />
+        </HStack>
+      </VStack>
     </Dialog>
   )
 }

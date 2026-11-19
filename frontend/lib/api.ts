@@ -200,6 +200,8 @@ export const hotspotsAPI = {
   getCrimes: (limit = 3000) => fetchAPI(`/api/hotspots/crimes?limit=${limit}`),
   getCrimesSummary: () => fetchAPI("/api/hotspots/crimes/summary"),
   getStats: () => fetchAPI("/api/hotspots/stats"),
+  getClusters: (zoneId: string, startHour?: number, hours = 4, limit = 5) =>
+    fetchAPI(`/api/hotspots/zone/${zoneId}/clusters?hours=${hours}&limit=${limit}${startHour === undefined ? "" : `&start_hour=${startHour}`}`),
 };
 
 // AI Predictions & Patrol Generation
@@ -221,6 +223,7 @@ export const predictionsAPI = {
   
   // Get prediction engine stats
   getStats: () => fetchAPI("/api/predictions/stats"),
+  getOutlook: (hours = 4, limit = 6) => fetchAPI(`/api/predictions/outlook?hours=${hours}&limit=${limit}`),
 };
 
 // Crowd Density
@@ -241,6 +244,13 @@ export const crowdAPI = {
 };
 
 // Public Forms
+export const crowdEventsAPI = {
+  list: (includePast = false) => fetchAPI(`/api/crowd/events${includePast ? "?include_past=true" : ""}`),
+  create: (data: { name: string; zoneId: string; startTime: string; endTime: string; expectedAttendance: number; notes?: string }) =>
+    fetchAPI("/api/crowd/events", { method: "POST", body: JSON.stringify(data) }),
+  remove: (id: string) => fetchAPI(`/api/crowd/events/${id}`, { method: "DELETE" }),
+};
+
 export const publicAPI = {
   submitContact: (data: {
     name: string; email: string; subject: string; message: string; phone?: string; website?: string
@@ -262,6 +272,8 @@ export interface AssistantReply {
   intent: string;
   source: "rules" | "llm";
   suggestions: { intent: string; label: string }[];
+  actions?: { label: string; href: string }[];
+  generatedAt?: string | null;
 }
 
 export const assistantAPI = {

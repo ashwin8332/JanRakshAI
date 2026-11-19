@@ -1,13 +1,17 @@
 "use client"
 
 import React, { useMemo } from "react"
-import { CheckCircle2, Clock, History, MapPin, RefreshCw, Route, XCircle } from "lucide-react"
-import { Card, CardContent } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { EmptyState, ErrorState, ListSkeleton, PageHeader, StatCard } from "@/components/page-states"
+import { CheckCircle2, History, MapPin, RefreshCw, Route, TriangleAlert } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { CardsSkeleton, EmptyState, ErrorState, ListSkeleton, Page, StatCard, StatusToken } from "@/components/page-states"
 import { patrolsAPI } from "@/lib/api"
-import { formatDate, formatTime, titleCase } from "@/lib/format"
+import { formatDate, formatTime } from "@/lib/format"
 import { useApi } from "@/lib/use-api"
 import type { Patrol } from "@/app/api/index"
 
@@ -17,80 +21,70 @@ function duration(p: Patrol) {
   return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`
 }
 
-const statusStyle: Record<string, string> = {
-  COMPLETED: "text-emerald-600 dark:text-emerald-400 border-emerald-500/40",
-  CANCELLED: "text-muted-foreground border-border",
-  ACTIVE: "text-primary border-primary/40",
-  PAUSED: "text-amber-600 dark:text-amber-400 border-amber-500/40",
-}
-
 export default function PatrolHistory() {
   const { data, error, loading, reload } = useApi<Patrol[]>(() => patrolsAPI.getMine(), [])
-
   const stats = useMemo(() => {
     const list = data ?? []
-    const completed = list.filter((p) => p.status === "COMPLETED")
     return {
       total: list.length,
-      completed: completed.length,
+      completed: list.filter((p) => p.status === "COMPLETED").length,
       checkpoints: list.reduce((s, p) => s + (p.completedCheckpoints || 0), 0),
       incidents: list.reduce((s, p) => s + (p.incidentsReported || 0), 0),
     }
   }, [data])
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-4 lg:p-6">
-      <PageHeader
-        title="Patrol history"
-        description="Your assigned and completed patrols"
-        actions={
-          <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
-            <RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
-          </Button>
-        }
-      />
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <StatCard label="Patrols" value={stats.total} icon={<Route className="h-5 w-5" />} tone="primary" loading={!data} />
-        <StatCard label="Completed" value={stats.completed} icon={<CheckCircle2 className="h-5 w-5" />} tone="success" loading={!data} />
-        <StatCard label="Checkpoints" value={stats.checkpoints} icon={<MapPin className="h-5 w-5" />} loading={!data} />
-        <StatCard label="Incidents" value={stats.incidents} icon={<XCircle className="h-5 w-5" />} tone="warning" loading={!data} />
-      </div>
-
+    <Page
+      title="Patrol history"
+      description="Patrols assigned to you, newest first."
+      width="narrow"
+      actions={<Button label="Refresh" variant="secondary" size="sm" icon={<Icon icon={RefreshCw} size="sm" />} isLoading={loading && !!data} onClick={reload} />}
+    >
+      {!data && !error ? (
+        <CardsSkeleton count={4} />
+      ) : (
+        <Grid columns={{ minWidth: 140, repeat: "fit" }} gap={3}>
+          <StatCard label="Patrols" value={stats.total} icon={Route} tone="blue" />
+          <StatCard label="Completed" value={stats.completed} icon={CheckCircle2} tone="green" />
+          <StatCard label="Stops visited" value={stats.checkpoints} icon={MapPin} />
+          <StatCard label="Incidents" value={stats.incidents} icon={TriangleAlert} tone={stats.incidents ? "orange" : "default"} />
+        </Grid>
+      )}
       {error && !data ? (
         <ErrorState message={error} onRetry={reload} />
       ) : !data ? (
         <ListSkeleton rows={4} />
       ) : data.length === 0 ? (
-        <EmptyState icon={History} title="No patrols yet" description="Patrols assigned to you will be listed here." />
+        <EmptyState icon={History} title="No patrols yet" description="Patrols assigned to you are listed here." />
       ) : (
-        <ul className="space-y-3">
-          {data.map((p) => (
-            <li key={p.id}>
-              <Card>
-                <CardContent className="space-y-2 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-mono text-sm font-semibold text-foreground">{p.patrolNumber}</p>
-                    <Badge variant="outline" className={statusStyle[p.status] ?? ""}>{titleCase(p.status)}</Badge>
-                  </div>
-                  <p className="flex items-center gap-1.5 text-sm text-foreground">
-                    <MapPin className="h-3.5 w-3.5 text-muted-foreground" /> {p.zone?.name ?? "No zone"}
-                  </p>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-1">
-                      <Clock className="h-3 w-3" /> {formatDate(p.startTime)} · {formatTime(p.startTime)}
-                      {p.endTime && ` – ${formatTime(p.endTime)}`}
-                    </span>
-                    {duration(p) && <span>Duration {duration(p)}</span>}
-                    <span>Checkpoints {p.completedCheckpoints}/{p.totalCheckpoints}</span>
-                    {p.incidentsReported > 0 && <span>{p.incidentsReported} incident(s)</span>}
-                  </div>
-                </CardContent>
-              </Card>
-            </li>
-          ))}
-        </ul>
+        <Card>
+          <List hasDividers edge="flush">
+            {data.map((p) => (
+              <ListItem
+                key={p.id}
+                align="first-line"
+                label={
+                  <HStack gap={2} vAlign="center" wrap="wrap">
+                    <Text type="label">{p.patrolNumber}</Text>
+                    <Text type="supporting">{p.zone?.name ?? "No zone"}</Text>
+                  </HStack>
+                }
+                description={
+                  <VStack gap={0}>
+                    <Text type="supporting">
+                      {formatDate(p.startTime)} {formatTime(p.startTime)}{p.endTime ? ` to ${formatTime(p.endTime)}` : ""}{duration(p) ? ` · ${duration(p)}` : ""}
+                    </Text>
+                    <Text type="supporting">
+                      Stops {p.completedCheckpoints} of {p.totalCheckpoints}{p.incidentsReported > 0 ? ` · ${p.incidentsReported} incident(s)` : ""}
+                    </Text>
+                  </VStack>
+                }
+                endContent={<StatusToken status={p.status} />}
+              />
+            ))}
+          </List>
+        </Card>
       )}
-    </div>
+    </Page>
   )
 }

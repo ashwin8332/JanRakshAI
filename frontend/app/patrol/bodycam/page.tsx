@@ -14,14 +14,22 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react"
-import { toast } from "sonner"
+import { toast } from "@/lib/notify"
 import {
   AlertTriangle, Battery, BatteryCharging, Camera, CameraOff, Circle, Download, HardDrive, Loader2, Mic, MicOff,
   RefreshCw, Square, SwitchCamera, Trash2, Video, Wifi, WifiOff,
 } from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { IconButton } from "@astryxdesign/core/IconButton"
+import { Icon } from "@astryxdesign/core/Icon"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { Token } from "@astryxdesign/core/Token"
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
+import { PageSection } from "@/components/page-states"
 import { patrolsAPI } from "@/lib/api"
 import type { Patrol } from "@/app/api/index"
 
@@ -368,9 +376,13 @@ export default function BodycamControl() {
   const BatteryIcon = device.battery?.charging ? BatteryCharging : Battery
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-4 lg:p-6">
-      <Card className="overflow-hidden">
-        <CardContent className="p-0">
+    <VStack gap={5} className="mx-auto w-full max-w-3xl p-4 lg:p-6">
+      <VStack gap={1}>
+        <Heading level={1}>Body camera</Heading>
+        <Text type="supporting">{patrol ? `Linked to patrol ${patrol.patrolNumber}. ` : ""}Recordings stay on this device until you save them.</Text>
+      </VStack>
+      <Card padding={0}>
+        <VStack gap={0}>
           <div className="relative aspect-video w-full bg-black">
             <video
               ref={videoRef}
@@ -392,9 +404,7 @@ export default function BodycamControl() {
                   <>
                     <AlertTriangle className="h-10 w-10 text-amber-400" />
                     <p role="alert" className="max-w-md text-sm text-white/90">{error}</p>
-                    <Button variant="secondary" onClick={() => startCamera()}>
-                      <RefreshCw className="mr-2 h-4 w-4" /> Try again
-                    </Button>
+                    <Button label="Try again" variant="secondary" icon={<Icon icon={RefreshCw} size="sm" />} onClick={() => startCamera()} />
                   </>
                 ) : !supported ? (
                   <>
@@ -408,9 +418,7 @@ export default function BodycamControl() {
                     <Camera className="h-12 w-12 text-white/60" />
                     <p className="font-medium">Camera is off</p>
                     <p className="text-sm text-white/60">Your browser will ask for permission the first time.</p>
-                    <Button onClick={() => startCamera()} className="mt-1 bg-orange-500 text-white hover:bg-orange-600">
-                      <Video className="mr-2 h-4 w-4" /> Start camera
-                    </Button>
+                    <Button label="Start camera" variant="primary" icon={<Icon icon={Video} size="sm" />} onClick={() => startCamera()} />
                   </>
                 )}
               </div>
@@ -433,99 +441,69 @@ export default function BodycamControl() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2 p-4">
+          <HStack gap={2} hAlign="center" vAlign="center" wrap="wrap" padding={4}>
             {state === "live" ? (
               <>
                 {recording ? (
-                  <Button size="lg" variant="destructive" onClick={stopRecording} className="min-w-44">
-                    <Square className="mr-2 h-4 w-4 fill-current" /> Stop recording
-                  </Button>
+                  <Button label="Stop recording" size="lg" variant="destructive" icon={<Icon icon={Square} size="sm" />} onClick={stopRecording} />
                 ) : (
-                  <Button size="lg" onClick={startRecording} className="min-w-44 bg-red-600 text-white hover:bg-red-700">
-                    <Circle className="mr-2 h-4 w-4 fill-current" /> Start recording
-                  </Button>
+                  <Button label="Start recording" size="lg" variant="primary" icon={<Icon icon={Circle} size="sm" color="error" />} onClick={startRecording} />
                 )}
-                <Button size="lg" variant="outline" onClick={takeSnapshot} aria-label="Take snapshot">
-                  <Camera className="h-5 w-5" />
-                </Button>
-                {hasMultipleCameras && (
-                  <Button size="lg" variant="outline" onClick={switchCamera} aria-label="Switch camera" disabled={recording}>
-                    <SwitchCamera className="h-5 w-5" />
-                  </Button>
-                )}
-                <Button size="lg" variant="outline" onClick={toggleAudio} aria-label={withAudio ? "Turn microphone off" : "Turn microphone on"} disabled={recording}>
-                  {withAudio ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
-                </Button>
-                {!recording && (
-                  <Button size="lg" variant="ghost" onClick={() => { stopStream(); setState("idle") }}>
-                    Turn off
-                  </Button>
-                )}
+                <IconButton label="Take snapshot" size="lg" variant="secondary" icon={<Icon icon={Camera} size="md" />} onClick={takeSnapshot} />
+                {hasMultipleCameras && <IconButton label="Switch camera" size="lg" variant="secondary" icon={<Icon icon={SwitchCamera} size="md" />} onClick={switchCamera} isDisabled={recording} />}
+                <IconButton label={withAudio ? "Turn microphone off" : "Turn microphone on"} size="lg" variant="secondary" icon={<Icon icon={withAudio ? Mic : MicOff} size="md" />} onClick={toggleAudio} isDisabled={recording} />
+                {!recording && <Button label="Turn off" size="lg" variant="ghost" onClick={() => { stopStream(); setState("idle") }} />}
               </>
             ) : (
-              <p className="text-center text-sm text-muted-foreground">
-                {patrol ? `Linked to patrol ${patrol.patrolNumber}. ` : ""}Recordings stay on this device until you download them.
-              </p>
+              <Text type="supporting">Start the camera to record or take snapshots.</Text>
             )}
-          </div>
-        </CardContent>
+          </HStack>
+        </VStack>
       </Card>
 
       {clips.length > 0 && (
         <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Recordings on this device</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {clips.map((c) => (
-              <div key={c.id} className="flex items-center gap-3 rounded-lg border border-border p-3">
-                <Video className="h-5 w-5 shrink-0 text-primary" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{c.name}</p>
-                  <p className="text-xs text-muted-foreground">{fmtTime(c.seconds)} · {fmtBytes(c.size)}</p>
-                </div>
-                <Button size="sm" asChild>
-                  <a href={c.url} download={c.name}><Download className="mr-1 h-4 w-4" /> Save</a>
-                </Button>
-                <Button size="icon" variant="ghost" onClick={() => deleteClip(c.id)} aria-label="Delete recording">
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            ))}
-            <p className="pt-1 text-xs text-muted-foreground">Recordings are removed when you leave this page. Save the ones you need.</p>
-          </CardContent>
+          <PageSection title="Recordings on this device" description="Removed when you leave this page. Save the ones you need.">
+            <List hasDividers edge="flush">
+              {clips.map((c) => (
+                <ListItem
+                  key={c.id}
+                  startContent={<Icon icon={Video} size="sm" color="accent" />}
+                  label={c.name}
+                  description={`${fmtTime(c.seconds)} · ${fmtBytes(c.size)}`}
+                  endContent={
+                    <HStack gap={1}>
+                      <Button label="Save" size="sm" variant="secondary" icon={<Icon icon={Download} size="sm" />} href={c.url} {...{ download: c.name }} />
+                      <IconButton label="Delete recording" size="sm" variant="ghost" icon={<Icon icon={Trash2} size="sm" />} onClick={() => deleteClip(c.id)} />
+                    </HStack>
+                  }
+                />
+              ))}
+            </List>
+          </PageSection>
         </Card>
       )}
 
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Device status</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Camera className="h-3.5 w-3.5" /> Camera</p>
-            <Badge variant="outline" className={`mt-1.5 ${recording ? "border-red-500/50 text-red-600 dark:text-red-400" : state === "live" ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" : ""}`}>
-              {recording ? "Recording" : state === "live" ? "Live" : state === "error" ? "Error" : "Off"}
-            </Badge>
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {device.online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />} Network
-            </p>
-            <p className="mt-1.5 text-sm font-medium">{device.online ? (device.network ? device.network.toUpperCase() : "Online") : "Offline"}</p>
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><BatteryIcon className="h-3.5 w-3.5" /> Battery</p>
-            <p className="mt-1.5 text-sm font-medium">
-              {device.battery ? `${Math.round(device.battery.level * 100)}%${device.battery.charging ? " · charging" : ""}` : "Not available"}
-            </p>
-          </div>
-          <div className="rounded-lg border border-border p-3">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><HardDrive className="h-3.5 w-3.5" /> Free space</p>
-            <p className="mt-1.5 text-sm font-medium">{device.storageFree != null ? fmtBytes(device.storageFree) : "Not available"}</p>
-          </div>
-        </CardContent>
+        <PageSection title="Device status">
+          <Grid columns={{ minWidth: 140, repeat: "fit" }} gap={4}>
+            <MetadataList>
+              <MetadataListItem label="Camera" icon={<Icon icon={Camera} size="xsm" />}>
+                <Token label={recording ? "Recording" : state === "live" ? "Live" : state === "error" ? "Error" : "Off"} color={recording ? "red" : state === "live" ? "green" : state === "error" ? "orange" : "gray"} size="sm" />
+              </MetadataListItem>
+            </MetadataList>
+            <MetadataList>
+              <MetadataListItem label="Network" icon={<Icon icon={device.online ? Wifi : WifiOff} size="xsm" />}>{device.online ? (device.network ? device.network.toUpperCase() : "Online") : "Offline"}</MetadataListItem>
+            </MetadataList>
+            <MetadataList>
+              <MetadataListItem label="Battery" icon={<Icon icon={BatteryIcon} size="xsm" />}>{device.battery ? `${Math.round(device.battery.level * 100)}%${device.battery.charging ? ", charging" : ""}` : "Not available"}</MetadataListItem>
+            </MetadataList>
+            <MetadataList>
+              <MetadataListItem label="Free space" icon={<Icon icon={HardDrive} size="xsm" />}>{device.storageFree != null ? fmtBytes(device.storageFree) : "Not available"}</MetadataListItem>
+            </MetadataList>
+          </Grid>
+        </PageSection>
       </Card>
-    </div>
+    </VStack>
   )
 }

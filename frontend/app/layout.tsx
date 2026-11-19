@@ -1,15 +1,11 @@
+import "./globals.css" // first: declares the cascade-layer order before any Astryx CSS
 import React from "react"
 import type { Metadata, Viewport } from "next"
-import { Inter } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
-import { Toaster } from "sonner"
-import { ThemeProvider } from "@/components/theme-provider"
+import { Providers } from "@/components/providers"
 import PWARegister from "@/components/pwa-register"
 import AssistantWidget from "@/components/assistant-widget"
 import InstallPrompt from "@/components/install-prompt"
-import "./globals.css"
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" })
 
 export const metadata: Metadata = {
   title: {
@@ -24,7 +20,7 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/icons/icon-192.png", sizes: "192x192" }],
+    icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
   },
   formatDetection: { telephone: false },
@@ -35,8 +31,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f6f7fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b1020" },
+    { media: "(prefers-color-scheme: light)", color: "#f1f1f1" },
+    { media: "(prefers-color-scheme: dark)", color: "#1b1b1b" },
   ],
 }
 
@@ -47,13 +43,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${inter.variable} font-sans antialiased`}>
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <body>
+        <Providers>
           {children}
           <AssistantWidget />
           <InstallPrompt />
-          <Toaster richColors closeButton position="top-right" theme="system" />
-        </ThemeProvider>
+        </Providers>
         <PWARegister />
         {/* Vercel Web Analytics – only injected on Vercel deployments */}
         {process.env.VERCEL && <Analytics />}

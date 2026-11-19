@@ -364,8 +364,11 @@ class FIR(Base):
             "accusedName": self.accused_name,
             "accusedDescription": self.accused_description,
             "registeredById": self.registered_by_id,
+            "registeredBy": {"id": self.registered_by.id, "name": self.registered_by.name} if self.registered_by else None,
             "assignedToId": self.assigned_to_id,
+            "assignedTo": {"id": self.assigned_to.id, "name": self.assigned_to.name or self.assigned_to.email} if self.assigned_to else None,
             "zoneId": self.zone_id,
+            "zone": {"id": self.zone.id, "name": self.zone.name} if self.zone else None,
             "patrolId": self.patrol_id,
             "investigationNotes": self.investigation_notes,
             "closureReason": self.closure_reason,
@@ -437,6 +440,39 @@ class CrowdReading(Base):
             "confidence": self.confidence,
             "timestamp": utc_iso(self.timestamp),
             "metadata": self.metadata_json,
+        }
+
+
+class CrowdEvent(Base):
+    """A planned gathering (festival, rally, match, procession) that adds people to a zone.
+
+    Times are local wall-clock (the deployment's city), like patrol schedules.
+    """
+    __tablename__ = "crowd_events"
+
+    id = Column(String, primary_key=True, default=gen_uuid)
+    name = Column(String, nullable=False)
+    zone_id = Column(String, ForeignKey("zones.id"), nullable=False)
+    start_time = Column(DateTime, nullable=False)
+    end_time = Column(DateTime, nullable=False)
+    expected_attendance = Column(Integer, nullable=False)
+    notes = Column(Text, nullable=True)
+    created_by_id = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    zone = relationship("Zone")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "name": self.name,
+            "zoneId": self.zone_id,
+            "zoneName": self.zone.name if self.zone else None,
+            "startTime": self.start_time.isoformat() if self.start_time else None,
+            "endTime": self.end_time.isoformat() if self.end_time else None,
+            "expectedAttendance": self.expected_attendance,
+            "notes": self.notes,
+            "createdAt": utc_iso(self.created_at),
         }
 
 

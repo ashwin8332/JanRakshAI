@@ -1,37 +1,55 @@
 "use client"
 
-import React, { useEffect, useRef, useState } from "react"
-import Link from "next/link"
+import React, { useEffect, useState } from "react"
 import {
-  ArrowRight, BarChart3, Bell, Bot, BrainCircuit, CheckCircle2, ChevronDown, Database, Download, FileText,
-  Languages, MapPin, Mic, Radio, Route, Shield, ShieldCheck, Siren, Smartphone, Sparkles, Users,
+  ArrowRight, BarChart3, Bot, BrainCircuit, Database, Download, FileText, Languages, MapPin, Route, ShieldCheck, Siren, Smartphone, Users,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid, GridSpan } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { Token } from "@astryxdesign/core/Token"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { Theme } from "@astryxdesign/core/theme"
+import { themes, defaultThemeSlug } from "../astryx-themes"
 import SiteHeader from "@/components/site/site-header"
+import { HourExplorer } from "@/components/site/hour-explorer"
+import { DEMO_DAY, DEMO_FORECAST, DEMO_ZONE } from "@/lib/demo-forecast"
 import SiteFooter from "@/components/site/site-footer"
+import { DriverList, LevelToken } from "@/components/page-states"
 import { usePWAInstall } from "@/lib/use-pwa-install"
 
 const FACTS = [
-  { value: "49,333", label: "historical incidents analysed" },
-  { value: "30", label: "city zones forecast hourly" },
+  { value: "49,333", label: "past incidents the model learned from" },
+  { value: "30", label: "zones forecast hour by hour" },
   { value: "13", label: "Indian languages in the assistant" },
-  { value: "24/7", label: "AI risk forecasts" },
+  { value: "0", label: "external API keys needed" },
 ]
 
 const FEATURES = [
-  { icon: BarChart3, title: "Hotspot analysis", desc: "Heatmaps of historical incidents and live zone risk show where attention is needed most.", tone: "text-red-500 bg-red-500/10" },
-  { icon: BrainCircuit, title: "AI risk forecasts", desc: "An XGBoost model forecasts risk for every zone in 2-hour slots, including weekday and holiday effects.", tone: "text-violet-500 bg-violet-500/10" },
-  { icon: Route, title: "Patrol planning", desc: "Generates optimised patrols for the riskiest zones and time slots, and can auto-assign officers.", tone: "text-primary bg-primary/10" },
-  { icon: Siren, title: "Field app with SOS", desc: "Officers check in at checkpoints, share GPS location and raise an emergency alert in one tap.", tone: "text-orange-500 bg-orange-500/10" },
-  { icon: FileText, title: "FIRs and complaints", desc: "File FIRs from the field with GPS, track investigations and resolve citizen complaints.", tone: "text-emerald-500 bg-emerald-500/10" },
-  { icon: Bot, title: "Multilingual assistant", desc: "Ask questions by text or voice in 13 Indian languages. Built in, no third-party service.", tone: "text-sky-500 bg-sky-500/10" },
+  { icon: BarChart3, title: "Hotspots with reasons", desc: "Every zone's risk this hour, the evidence behind it, and the street clusters where past incidents happened." },
+  { icon: BrainCircuit, title: "Hourly risk forecasts", desc: "An XGBoost model scores each zone for every hour, using the day, month, holidays, likely crime types, lighting and CCTV." },
+  { icon: Route, title: "Patrol plans that explain themselves", desc: "One patrol per two-hour window, stops placed on real incident clusters, and a stated reason for every zone and officer count." },
+  { icon: Users, title: "Crowd estimates you can correct", desc: "Typical-day footfall, planned events and officers' field reports, measured against each zone's real capacity." },
+  { icon: Siren, title: "Field app with SOS", desc: "Officers see the next stop and why it matters, check in, share location, file FIRs with photos, record on the body camera." },
+  { icon: Bot, title: "Assistant in 13 languages", desc: "Shift briefings, coverage gaps and zone summaries from live data, answered in the officer's own language." },
 ]
 
 const STEPS = [
-  { icon: Database, title: "Collect", desc: "Historical incidents, zone attributes such as lighting, CCTV and crowd levels, plus the calendar." },
-  { icon: BrainCircuit, title: "Predict", desc: "The model scores expected severity and volume for each zone and hour of the day." },
-  { icon: Bell, title: "Alert and plan", desc: "Command centres get risk levels, alerts and ready-made patrol plans." },
-  { icon: ShieldCheck, title: "Respond", desc: "Patrol units follow optimised routes, check in, file FIRs and request backup." },
+  { icon: Database, title: "Learn", desc: "Two years of incidents with time, place and type, plus each zone's lighting, CCTV, crowding and police presence." },
+  { icon: BrainCircuit, title: "Forecast", desc: "For every zone and hour: how many incidents usually happen, which kinds, how serious, and how the day and season shift that." },
+  { icon: Route, title: "Plan", desc: "The riskiest windows get patrols, with stops on the clusters where incidents actually happen and a reason for each." },
+  { icon: ShieldCheck, title: "Respond and correct", desc: "Officers check in, report crowds and file FIRs. Field reports override the model where it is wrong." },
+]
+
+
+const GREETINGS = [
+  { word: "Namaste", lang: "English" }, { word: "नमस्ते", lang: "हिन्दी" }, { word: "নমস্কার", lang: "বাংলা" }, { word: "नमस्कार", lang: "मराठी" },
+  { word: "నమస్కారం", lang: "తెలుగు" }, { word: "வணக்கம்", lang: "தமிழ்" }, { word: "નમસ્તે", lang: "ગુજરાતી" }, { word: "ನಮಸ್ಕಾರ", lang: "ಕನ್ನಡ" },
+  { word: "നമസ്കാരം", lang: "മലയാളം" }, { word: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ", lang: "ਪੰਜਾਬੀ" }, { word: "ନମସ୍କାର", lang: "ଓଡ଼ିଆ" }, { word: "آداب", lang: "اردو" },
+  { word: "নমস্কাৰ", lang: "অসমীয়া" },
 ]
 
 const LANGS = ["English", "हिन्दी", "বাংলা", "मराठी", "తెలుగు", "தமிழ்", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "ਪੰਜਾਬੀ", "ଓଡ଼ିଆ", "اردو", "অসমীয়া"]
@@ -46,44 +64,15 @@ function useReducedData() {
   return reduced
 }
 
-function Reveal({ children, className = "", delay = 0 }: { children: React.ReactNode; className?: string; delay?: number }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const el = ref.current
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setShown(true)
-      return
-    }
-    const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting) {
-        setShown(true)
-        io.disconnect()
-      }
-    }, { rootMargin: "0px 0px -10% 0px" })
-    io.observe(el)
-    return () => io.disconnect()
-  }, [])
+function Section({ id, title, desc, children, muted }: { id?: string; title: string; desc?: string; children: React.ReactNode; muted?: boolean }) {
   return (
-    <div
-      ref={ref}
-      style={{ transitionDelay: `${delay}ms` }}
-      className={`transition-all duration-700 motion-reduce:transition-none ${shown ? "translate-y-0 opacity-100" : "translate-y-6 opacity-0"} ${className}`}
-    >
-      {children}
-    </div>
-  )
-}
-
-function SectionTitle({ eyebrow, title, desc }: { eyebrow: string; title: React.ReactNode; desc?: string }) {
-  return (
-    <div className="mx-auto mb-12 max-w-2xl text-center">
-      <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-primary">
-        <Sparkles className="h-3.5 w-3.5" /> {eyebrow}
-      </p>
-      <h2 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">{title}</h2>
-      {desc && <p className="mt-4 text-base text-muted-foreground sm:text-lg">{desc}</p>}
-    </div>
+    <VStack as="section" id={id} gap={8} className={`px-4 py-16 sm:px-6 sm:py-20 lg:px-8 ${muted ? "bg-surface" : ""}`}>
+      <VStack gap={3} hAlign="center" className="mx-auto max-w-2xl text-center">
+        <Heading level={2} type="display-3" justify="center">{title}</Heading>
+        {desc && <Text type="large" color="secondary" justify="center">{desc}</Text>}
+      </VStack>
+      <VStack gap={6} className="mx-auto w-full max-w-6xl">{children}</VStack>
+    </VStack>
   )
 }
 
@@ -92,252 +81,164 @@ export default function LandingPage() {
   const { canPrompt, showIOSInstructions, installed, install } = usePWAInstall()
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <SiteHeader overlay />
+    <VStack gap={0} className="min-h-dvh bg-body">
+      <SiteHeader />
 
-      {/* Hero */}
-      <section className="relative isolate flex min-h-[92svh] items-center overflow-hidden bg-slate-950 pt-20">
+      <Theme theme={themes[defaultThemeSlug]} mode="dark">
+      <VStack as="section" gap={0} vAlign="center" className="relative isolate min-h-[82svh] overflow-hidden bg-black">
         {reducedData ? (
-          <img src="/media/hero-poster.jpg" alt="" className="absolute inset-0 -z-20 h-full w-full object-cover" />
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src="/media/hero-poster.jpg" alt="" aria-hidden="true" className="absolute inset-0 -z-20 h-full w-full object-cover" />
         ) : (
-          <video
-            className="absolute inset-0 -z-20 h-full w-full object-cover"
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            poster="/media/hero-poster.jpg"
-            aria-hidden="true"
-          >
+          <video className="absolute inset-0 -z-20 h-full w-full object-cover" autoPlay muted loop playsInline preload="metadata" poster="/media/hero-poster.jpg" aria-hidden="true">
             <source src="/media/hero-720p.mp4" type="video/mp4" />
           </video>
         )}
-        <div className="absolute inset-0 -z-10 bg-gradient-to-b from-slate-950/80 via-slate-950/70 to-slate-950/95" />
-        <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top_left,rgba(249,115,22,0.25),transparent_55%),radial-gradient(ellipse_at_bottom_right,rgba(99,102,241,0.3),transparent_55%)]" />
+        {/* Neutral scrim so the text stays readable over any frame of the video */}
+        <VStack aria-hidden="true" className="absolute inset-0 -z-10 bg-black/65" />
+        <Grid columns={1} gap={10} align="center" className="mx-auto w-full max-w-7xl px-4 py-20 text-white sm:px-6 lg:grid-cols-5 lg:px-8">
+          <GridSpan className="lg:col-span-3">
+          <VStack gap={6} className="max-w-3xl">
+            <HStack><Token label="Built for Indian police and city teams" icon={<Icon icon={ShieldCheck} size="xsm" />} /></HStack>
+            <Heading level={1} type="display-1" color="inherit" textWrap="balance">Know where to patrol, and why.</Heading>
+            <Text type="large" color="inherit" textWrap="pretty" className="opacity-90">
+              JanRakshAI forecasts crime risk for every zone, hour by hour, plans patrols around it and explains each number with the
+              evidence behind it, so command centres and officers can check the reasoning instead of trusting a black box.
+            </Text>
+            <HStack gap={3} wrap="wrap">
+              <Button label="Try the live demo" variant="primary" size="lg" href="/login" endContent={<Icon icon={ArrowRight} size="sm" />} />
+              <Button label="Request access" variant="secondary" size="lg" href="/request" />
+            </HStack>
+            <Text type="supporting" color="inherit" className="opacity-80">Demo accounts sign in with one click. No API keys or paid services are needed to run it.</Text>
+          </VStack>
+          </GridSpan>
+          <GridSpan className="lg:col-span-2">
+            <Card elevation="high" className="backdrop-blur-md">
+              <VStack gap={3}>
+                <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
+                  <Text type="supporting">Forecast · {DEMO_ZONE} · {DEMO_DAY} 02:00</Text>
+                  <LevelToken level={DEMO_FORECAST[2].l} suffix={`${Math.round(DEMO_FORECAST[2].r * 100)}%`} />
+                </HStack>
+                <Heading level={3}>Send three officers before 02:00</Heading>
+                <DriverList dense max={3} drivers={DEMO_FORECAST[2].why.map((w, i) => ({ key: String(i), label: i === 0 ? "Because" : "And", detail: w, effect: "up" as const }))} />
+                <Text type="supporting">First stop: a cluster of 182 past thefts. Every plan explains itself like this.</Text>
+              </VStack>
+            </Card>
+          </GridSpan>
+        </Grid>
+      </VStack>
+      </Theme>
 
-        <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-          <div className="max-w-3xl">
-            <p className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-1.5 text-xs font-medium text-white/90 backdrop-blur sm:text-sm">
-              <Shield className="h-4 w-4 text-orange-400" /> AI-powered crowd and crime intelligence for India
-            </p>
-            <h1 className="text-4xl font-extrabold leading-[1.05] tracking-tight text-white sm:text-6xl lg:text-7xl">
-              Predict. Prevent.
-              <span className="block bg-gradient-to-r from-orange-400 via-amber-300 to-orange-500 bg-clip-text text-transparent">Protect.</span>
-            </h1>
-            <p className="mt-6 max-w-2xl text-lg leading-relaxed text-white/75 sm:text-xl">
-              JanRakshAI forecasts crime hotspots, plans patrols and keeps command centres and field officers in sync, in the language they prefer.
-            </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-              <Button asChild size="lg" className="h-12 bg-orange-500 px-7 text-base text-white shadow-xl shadow-orange-500/30 hover:bg-orange-600">
-                <Link href="/login">Try the live demo <ArrowRight className="ml-2 h-5 w-5" /></Link>
-              </Button>
-              <Button
-                size="lg"
-                variant="outline"
-                className="h-12 border-white/30 bg-white/5 px-7 text-base text-white backdrop-blur hover:bg-white/15 hover:text-white"
-                onClick={() => document.getElementById("features")?.scrollIntoView({ behavior: "smooth" })}
-              >
-                Explore features <ChevronDown className="ml-2 h-5 w-5" />
-              </Button>
-            </div>
-            <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/70">
-              {["No API keys needed", "Works on any phone", "13 Indian languages"].map((t) => (
-                <li key={t} className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> {t}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
+      <Grid columns={{ minWidth: 160, repeat: "fit" }} gap={4} className="mx-auto w-full max-w-6xl px-4 pt-10 pb-6 sm:px-6 lg:px-8">
+        {FACTS.map((f) => (
+          <Card key={f.label}>
+            <VStack gap={1}>
+              <Heading level={2}>{f.value}</Heading>
+              <Text type="supporting">{f.label}</Text>
+            </VStack>
+          </Card>
+        ))}
+      </Grid>
 
-      {/* Facts */}
-      <section className="relative z-10 -mt-12 px-4 sm:px-6 lg:px-8">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border bg-border shadow-xl lg:grid-cols-4">
-          {FACTS.map((f) => (
-            <div key={f.label} className="bg-card px-5 py-6 text-center">
-              <p className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl">{f.value}</p>
-              <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{f.label}</p>
-            </div>
+      <Section id="example" title="Every number comes with its reasons" desc="Drag through a real day for one zone. The score, the reasons and the likely crime change hour by hour.">
+        <HourExplorer />
+      </Section>
+
+      <VStack gap={0} className="jr-marquee overflow-hidden border-y border-border bg-surface py-4" aria-label="Greetings in 13 Indian languages">
+        <HStack gap={10} className="jr-marquee-track w-max">
+          {[...GREETINGS, ...GREETINGS].map((g, i) => (
+            <HStack key={i} gap={2} vAlign="center" aria-hidden={i >= GREETINGS.length ? true : undefined}>
+              <Text type="label" size="xl">{g.word}</Text>
+              <Text type="supporting">{g.lang}</Text>
+            </HStack>
           ))}
-        </div>
-      </section>
+        </HStack>
+      </VStack>
 
-      {/* Features */}
-      <section id="features" className="scroll-mt-20 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
-        <div className="mx-auto max-w-7xl">
-          <SectionTitle
-            eyebrow="Core capabilities"
-            title={<>Everything a modern police team needs</>}
-            desc="From the command centre to the beat, one platform for prediction, planning and response."
-          />
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {FEATURES.map((f, i) => (
-              <Reveal key={f.title} delay={i * 60}>
-                <div className="group h-full rounded-2xl border border-border bg-card p-6 shadow-sm transition-all hover:-translate-y-1 hover:border-primary/30 hover:shadow-lg">
-                  <span className={`flex h-12 w-12 items-center justify-center rounded-xl ${f.tone}`}>
-                    <f.icon className="h-6 w-6" />
-                  </span>
-                  <h3 className="mt-5 text-lg font-semibold text-foreground">{f.title}</h3>
-                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{f.desc}</p>
-                </div>
-              </Reveal>
-            ))}
-          </div>
-        </div>
-      </section>
+      <Section id="features" title="What it does" muted>
+        <Grid columns={{ minWidth: 280, repeat: "fit" }} gap={4}>
+          {FEATURES.map((f) => (
+            <Card key={f.title}>
+              <VStack gap={3}>
+                <Icon icon={f.icon} size="md" color="accent" />
+                <Heading level={4}>{f.title}</Heading>
+                <Text type="body" color="secondary">{f.desc}</Text>
+              </VStack>
+            </Card>
+          ))}
+        </Grid>
+      </Section>
 
-      {/* How it works */}
-      <section id="how-it-works" className="scroll-mt-20 bg-muted/40 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
-        <div className="mx-auto max-w-7xl">
-          <SectionTitle eyebrow="How it works" title="From data to the doorstep in four steps" />
-          <ol className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
-            {STEPS.map((s, i) => (
-              <Reveal key={s.title} delay={i * 80}>
-                <li className="relative h-full rounded-2xl border border-border bg-card p-6">
-                  <span className="absolute right-5 top-5 text-5xl font-black text-muted-foreground/10">{i + 1}</span>
-                  <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/25">
-                    <s.icon className="h-5 w-5" />
-                  </span>
-                  <h3 className="mt-5 text-lg font-semibold text-foreground">{s.title}</h3>
-                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{s.desc}</p>
-                </li>
-              </Reveal>
-            ))}
-          </ol>
-        </div>
-      </section>
+      <Section id="how-it-works" title="How it works">
+        <Grid columns={{ minWidth: 220, repeat: "fit" }} gap={4}>
+          {STEPS.map((s, i) => (
+            <VStack key={s.title} gap={2}>
+              <HStack gap={2} vAlign="center">
+                <Token label={String(i + 1)} size="sm" />
+                <Icon icon={s.icon} size="sm" color="secondary" />
+                <Heading level={4}>{s.title}</Heading>
+              </HStack>
+              <Text type="body" color="secondary">{s.desc}</Text>
+            </VStack>
+          ))}
+        </Grid>
+      </Section>
 
-      {/* Roles */}
-      <section className="px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
-        <div className="mx-auto max-w-7xl">
-          <SectionTitle eyebrow="Built for two teams" title="Command centre and patrol unit, connected" />
-          <div className="grid gap-6 lg:grid-cols-2">
-            {[
-              {
-                icon: Radio, title: "Command centre", tone: "from-primary/15", accent: "text-primary",
-                desc: "City-wide picture for decision makers and operations controllers.",
-                items: ["Live risk dashboard and crime heatmap", "AI patrol generation and officer assignment", "FIR, complaint and alert management", "Officer accounts, roles and access"],
-              },
-              {
-                icon: Smartphone, title: "Patrol unit", tone: "from-orange-500/15", accent: "text-orange-500",
-                desc: "A mobile-first app for officers in the field.",
-                items: ["Your patrol, route and checkpoints", "AI risk outlook for the next 6 hours", "Field FIR filing with GPS", "One-tap SOS and alerts"],
-              },
-            ].map((r) => (
-              <Reveal key={r.title}>
-                <div className={`h-full rounded-3xl border border-border bg-gradient-to-br ${r.tone} to-card p-8`}>
-                  <span className={`flex h-12 w-12 items-center justify-center rounded-xl bg-card shadow ${r.accent}`}>
-                    <r.icon className="h-6 w-6" />
-                  </span>
-                  <h3 className="mt-5 text-2xl font-bold text-foreground">{r.title}</h3>
-                  <p className="mt-2 text-muted-foreground">{r.desc}</p>
-                  <ul className="mt-6 space-y-3">
-                    {r.items.map((it) => (
-                      <li key={it} className="flex items-start gap-3 text-sm text-foreground">
-                        <CheckCircle2 className={`mt-0.5 h-5 w-5 shrink-0 ${r.accent}`} /> {it}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </Reveal>
-            ))}
-          </div>
-        </div>
-      </section>
+      <Section title="Two apps, one picture" muted>
+        <Grid columns={{ minWidth: 300, repeat: "fit" }} gap={4}>
+          <Card>
+            <VStack gap={3}>
+              <HStack gap={2} vAlign="center"><Icon icon={MapPin} size="md" color="accent" /><Heading level={3}>Command centre</Heading></HStack>
+              <List listStyle="disc" density="compact" edge="flush">
+                <ListItem label="Next four hours: riskiest zones, why, and which have no patrol" />
+                <ListItem label="Day plan with routes, stops and officer counts" />
+                <ListItem label="Live patrol positions, body-cam status and messaging" />
+                <ListItem label="FIRs, complaints, alerts, officers and crowd events" />
+              </List>
+            </VStack>
+          </Card>
+          <Card>
+            <VStack gap={3}>
+              <HStack gap={2} vAlign="center"><Icon icon={Smartphone} size="md" color="accent" /><Heading level={3}>Patrol app</Heading></HStack>
+              <List listStyle="disc" density="compact" edge="flush">
+                <ListItem label="Next stop with the evidence for going there" />
+                <ListItem label="One-tap SOS, check-in and location sharing" />
+                <ListItem label="Field FIRs with GPS and photos" />
+                <ListItem label="Body camera that records on the phone" />
+              </List>
+            </VStack>
+          </Card>
+        </Grid>
+      </Section>
 
-      {/* Assistant */}
-      <section className="bg-muted/40 px-4 py-20 sm:px-6 sm:py-28 lg:px-8">
-        <div className="mx-auto grid max-w-7xl items-center gap-12 lg:grid-cols-2">
-          <Reveal>
-            <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-sky-500/20 bg-sky-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-              <Languages className="h-3.5 w-3.5" /> Speaks India&apos;s languages
-            </p>
-            <h2 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">An assistant every officer and citizen can use</h2>
-            <p className="mt-4 text-lg text-muted-foreground">
-              Type or speak in your own language. Citizens get emergency numbers, safety tips and how to report a crime.
-              Officers also get live answers about risky zones, alerts and their patrol.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-2">
-              {LANGS.map((l) => (
-                <span key={l} dir="auto" className="rounded-full border border-border bg-card px-3 py-1 text-sm text-foreground">{l}</span>
-              ))}
-            </div>
-            <p className="mt-6 flex items-center gap-2 text-sm text-muted-foreground">
-              <Mic className="h-4 w-4 text-primary" /> Voice input and read-aloud on supported devices. Open it with the button at the bottom right.
-            </p>
-          </Reveal>
-          <Reveal delay={100}>
-            <div className="mx-auto w-full max-w-md rounded-3xl border border-border bg-card p-5 shadow-2xl">
-              <div className="flex items-center gap-3 border-b border-border pb-4">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/15 text-primary"><Bot className="h-5 w-5" /></span>
-                <div>
-                  <p className="text-sm font-semibold text-foreground">JanRakshAI Assistant</p>
-                  <p className="text-xs text-muted-foreground">हिन्दी · emergency 112</p>
-                </div>
-              </div>
-              <div className="space-y-3 py-4 text-sm">
-                <p className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3.5 py-2.5 text-primary-foreground">मुझे आपातकालीन नंबर चाहिए</p>
-                <div className="w-fit max-w-[90%] rounded-2xl rounded-bl-sm bg-muted px-3.5 py-2.5 text-foreground">
-                  <p className="font-medium">आपातकालीन हेल्पलाइन (पूरे भारत में):</p>
-                  <p>112 – आपातकाल (पुलिस, अग्निशमन, एम्बुलेंस)</p>
-                  <p>1091 – महिला हेल्पलाइन</p>
-                  <p>1930 – साइबर अपराध</p>
-                </div>
-              </div>
-            </div>
-          </Reveal>
-        </div>
-      </section>
+      <Section title="Speaks the officer's language" desc="The assistant detects the script you type in and answers in the same language, from live data.">
+        <HStack gap={2} wrap="wrap" hAlign="center">
+          {LANGS.map((l) => <Token key={l} label={l} icon={<Icon icon={Languages} size="xsm" />} />)}
+        </HStack>
+      </Section>
 
-      {/* Install */}
-      <section className="px-4 py-20 sm:px-6 sm:py-24 lg:px-8">
-        <Reveal>
-          <div className="mx-auto flex max-w-5xl flex-col items-center gap-8 rounded-3xl border border-border bg-gradient-to-br from-primary/10 via-card to-orange-500/10 p-8 text-center sm:p-12 md:flex-row md:text-left">
-            <img src="/icons/icon-512.png" alt="" className="h-24 w-24 rounded-3xl shadow-xl" />
-            <div className="flex-1">
-              <h2 className="text-2xl font-bold text-foreground sm:text-3xl">Install it like an app</h2>
-              <p className="mt-2 text-muted-foreground">
-                Add JanRakshAI to your phone, tablet or desktop. It opens full screen from your home screen, with no app store needed.
-              </p>
-            </div>
-            {installed ? (
-              <p className="flex items-center gap-2 font-medium text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-5 w-5" /> Installed</p>
-            ) : canPrompt ? (
-              <Button size="lg" className="bg-orange-500 text-white hover:bg-orange-600" onClick={() => install()}>
-                <Download className="mr-2 h-5 w-5" /> Install app
-              </Button>
-            ) : (
-              <p className="max-w-xs text-sm text-muted-foreground">
-                {showIOSInstructions
-                  ? "In Safari, tap Share, then Add to Home Screen."
-                  : "Use your browser menu and choose Install app or Add to Home screen."}
-              </p>
-            )}
-          </div>
-        </Reveal>
-      </section>
+      <Section title="Install it like an app" desc="Works on phones, tablets and desktops, and opens straight to your screen." muted>
+        <HStack hAlign="center">
+          {installed ? (
+            <Text type="body">Installed on this device.</Text>
+          ) : canPrompt ? (
+            <Button label="Install JanRakshAI" variant="primary" size="lg" icon={<Icon icon={Download} size="sm" />} onClick={() => install()} />
+          ) : showIOSInstructions ? (
+            <Text type="body">On iPhone or iPad: tap Share, then Add to Home Screen.</Text>
+          ) : (
+            <Text type="body">Use your browser menu and choose Install app or Add to Home screen.</Text>
+          )}
+        </HStack>
+      </Section>
 
-      {/* Final CTA */}
-      <section className="relative isolate overflow-hidden bg-slate-950 px-4 py-20 sm:px-6 lg:px-8">
-        <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,rgba(99,102,241,0.35),transparent_60%)]" />
-        <div className="mx-auto max-w-3xl text-center">
-          <MapPin className="mx-auto h-10 w-10 text-orange-400" />
-          <h2 className="mt-4 text-3xl font-bold text-white sm:text-4xl">See it in action in under a minute</h2>
-          <p className="mt-4 text-lg text-white/70">
-            Sign in with a one-click demo account as a command centre administrator or a patrol officer.
-          </p>
-          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-            <Button asChild size="lg" className="h-12 bg-orange-500 px-7 text-white hover:bg-orange-600">
-              <Link href="/login">Open the demo <ArrowRight className="ml-2 h-5 w-5" /></Link>
-            </Button>
-            <Button asChild size="lg" variant="outline" className="h-12 border-white/30 bg-transparent px-7 text-white hover:bg-white/10 hover:text-white">
-              <Link href="/request"><Users className="mr-2 h-5 w-5" /> Request access</Link>
-            </Button>
-          </div>
-        </div>
-      </section>
+      <Section title="See it with the demo data" desc="Sign in as the command centre or as a patrol officer.">
+        <HStack gap={3} hAlign="center" wrap="wrap">
+          <Button label="Open the demo" variant="primary" size="lg" href="/login" icon={<Icon icon={FileText} size="sm" />} />
+          <Button label="Talk to us" variant="secondary" size="lg" href="/contact" />
+        </HStack>
+      </Section>
 
       <SiteFooter />
-    </div>
+    </VStack>
   )
 }

@@ -478,3 +478,9 @@ KEYWORDS = {
     "help": ["help", "what can you do", "features", "options", "menu", "मदद", "सहायता", "সাহায্য", "সহায়", "సహాయ", "உதவி",
              "મદદ", "ಸಹಾಯ", "സഹായ", "ਮਦਦ", "ସାହାଯ୍ୟ", "مدد"],
 }
+
+
+# Shift briefing, coverage and richer data answers (all languages)
+from services.assistant_i18n_extra import merge_into as _merge_extra  # noqa: E402
+
+_merge_extra(T, KEYWORDS)

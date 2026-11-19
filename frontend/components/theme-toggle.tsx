@@ -1,41 +1,49 @@
 "use client"
 
 import * as React from "react"
-import { Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
-import { Button } from "@/components/ui/button"
+import { Check, Monitor, Moon, Sun } from "lucide-react"
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu"
+import { Icon } from "@astryxdesign/core/Icon"
 
-export function ThemeToggle({ className }: { className?: string }) {
-  const { resolvedTheme, setTheme } = useTheme()
+const MODES = [
+  { value: "system", label: "Match device", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+] as const
+
+/** Appearance menu: follow the device, or force light or dark. */
+export function ThemeToggle() {
+  const { theme, resolvedTheme, setTheme } = useTheme()
   const [mounted, setMounted] = React.useState(false)
-
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
-
-  if (!mounted) {
-    return (
-      <Button variant="ghost" size="icon" className={`h-9 w-9 ${className ?? ""}`} aria-label="Toggle theme">
-        <Sun className="h-4 w-4" />
-      </Button>
-    )
-  }
+  React.useEffect(() => setMounted(true), [])
+  const current = mounted ? theme ?? "system" : "system"
+  const TriggerIcon = mounted && resolvedTheme === "dark" ? Moon : Sun
 
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className={`h-9 w-9 ${className ?? ""}`}
-      onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-      aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-      title={resolvedTheme === "dark" ? "Light theme" : "Dark theme"}
-    >
-      {resolvedTheme === "dark" ? (
-        <Sun className="h-4 w-4" />
-      ) : (
-        <Moon className="h-4 w-4" />
-      )}
-      <span className="sr-only">Toggle theme</span>
-    </Button>
+    <DropdownMenu
+      hasChevron={false}
+      alignment="end"
+      button={{
+        label: "Appearance",
+        variant: "ghost",
+        isIconOnly: true,
+        tooltip: "Appearance",
+        icon: <Icon icon={TriggerIcon} size="sm" />,
+      }}
+      items={[
+        {
+          type: "section",
+          title: "Appearance",
+          items: MODES.map((m) => ({
+            id: m.value,
+            label: m.label,
+            icon: m.icon,
+            endContent: current === m.value ? <Icon icon={Check} size="xsm" color="accent" aria-label="Selected" /> : undefined,
+            onClick: () => setTheme(m.value),
+          })),
+        },
+      ]}
+    />
   )
 }

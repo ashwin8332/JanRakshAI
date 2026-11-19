@@ -36,6 +36,8 @@ export interface MapMarker {
   position: LatLng
   color: string
   radius?: number
+  /** Short text drawn inside the marker (e.g. a stop number) */
+  label?: string
   popup?: MapPopup
   tooltip?: string
   onClick?: () => void
@@ -54,6 +56,8 @@ export interface MapPolygon {
   points: LatLng[]
   color: string
   fillOpacity?: number
+  /** Zone name written on the map when zoomed in */
+  label?: string
   popup?: MapPopup
   tooltip?: string
   onClick?: () => void
@@ -61,6 +65,31 @@ export interface MapPolygon {
 
 export type HeatPoint = [number, number, number] // lat, lng, intensity 0..1
 
+export interface MapLegendItem {
+  color: string
+  label: string
+  shape?: "dot" | "line" | "area" | "number"
+}
+
+export interface MapLegend {
+  title?: string
+  items?: MapLegendItem[]
+  /** Colour ramp for heat layers, e.g. { low: "Few incidents", high: "Many incidents" } */
+  heat?: { low: string; high: string }
+  note?: string
+}
+
+/** Sequential heat ramp: pale yellow (few) to deep red (many). One hue family, so it reads as "more". */
+export const HEAT_GRADIENT: Record<number, string> = { 0.15: "#fde68a", 0.4: "#fbbf24", 0.65: "#f97316", 0.85: "#dc2626", 1: "#7f1d1d" }
+const HEAT_CSS = "linear-gradient(to right, #fde68a, #fbbf24, #f97316, #dc2626, #7f1d1d)"
+
+/** Standard legend entries for risk levels. */
+export const RISK_LEGEND: MapLegendItem[] = [
+  { color: "#22c55e", label: "Low" },
+  { color: "#eab308", label: "Medium" },
+  { color: "#f97316", label: "High" },
+  { color: "#ef4444", label: "Critical" },
+]
 interface CityMapProps {
   className?: string
   center?: LatLng
@@ -70,6 +99,9 @@ interface CityMapProps {
   polygons?: MapPolygon[]
   heat?: HeatPoint[]
   heatRadius?: number
+  /** Heat value that counts as "full" colour; raise it for dense data so the map does not saturate */
+  heatMax?: number
+  legend?: MapLegend
   /** Fit the view to all drawn layers whenever the data changes */
   fitToData?: boolean
   /** Pan/zoom to this point when it changes */
@@ -145,7 +177,9 @@ export default function CityMap({
   polylines = [],
   polygons = [],
   heat = [],
-  heatRadius = 28,
+  heatRadius = 18,
+  heatMax = 3,
+  legend,
   fitToData = false,
   focus = null,
   ariaLabel = "City map",
@@ -282,6 +316,13 @@ export default function CityMap({
       })
       if (pg.popup) layer.bindPopup(buildPopup(pg.popup))
       if (pg.tooltip) layer.bindTooltip(pg.tooltip, { sticky: true })
+      if (pg.label) {
+        const c = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length], [0, 0]) as LatLng
+        L.tooltip({ permanent: true, direction: "center", className: "jr-zone-label", interactive: false })
+          .setLatLng(c)
+          .setContent(pg.label)
+          .addTo(group)
+      }
       if (pg.onClick) layer.on("click", pg.onClick)
       layer.addTo(group)
       bounds.push(...pts)
@@ -295,9 +336,23 @@ export default function CityMap({
     }
     for (const m of markers) {
       if (!validPoint(m.position)) continue
-      const layer = L.circleMarker(m.position, {
-        radius: m.radius ?? 7, color: "#0b1220", weight: 1.5, fillColor: m.color, fillOpacity: 0.95,
-      })
+      let layer: Leaflet.Layer & { bindPopup: Leaflet.Layer["bindPopup"]; bindTooltip: Leaflet.Layer["bindTooltip"]; on: Leaflet.Layer["on"] }
+      if (m.label) {
+        const el = document.createElement("span")
+        el.className = "jr-num-marker"
+        el.style.background = m.color
+        el.textContent = m.label
+        const size = (m.radius ?? 9) * 2 + 4
+        layer = L.marker(m.position, {
+          icon: L.divIcon({ html: el, className: "", iconSize: [size, size], iconAnchor: [size / 2, size / 2] }),
+          keyboard: true,
+          title: m.tooltip ?? m.popup?.title,
+        })
+      } else {
+        layer = L.circleMarker(m.position, {
+          radius: m.radius ?? 7, color: "#ffffff", weight: 2, fillColor: m.color, fillOpacity: 0.95,
+        })
+      }
       if (m.popup) layer.bindPopup(buildPopup(m.popup))
       if (m.tooltip) layer.bindTooltip(m.tooltip)
       if (m.onClick) layer.on("click", m.onClick)
@@ -323,15 +378,29 @@ export default function CityMap({
     if (!pts.length || !L.heatLayer) return
     heatLayerRef.current = L.heatLayer(pts, {
       radius: heatRadius,
-      blur: Math.round(heatRadius * 0.8),
-      maxZoom: 17,
-      max: 1,
-      gradient: { 0.2: "#2563eb", 0.4: "#22c55e", 0.6: "#eab308", 0.8: "#f97316", 1: "#ef4444" },
+      blur: Math.round(heatRadius * 0.9),
+      maxZoom: 15,
+      max: heatMax,
+      minOpacity: 0.25,
+      gradient: HEAT_GRADIENT,
     }).addTo(map)
     if (fitToData && !markers.length && !polygons.length && !polylines.length) {
       map.fitBounds(L.latLngBounds(pts.map((p) => [p[0], p[1]] as LatLng)), { padding: [30, 30], maxZoom: 16 })
     }
-  }, [ready, heat, heatRadius, fitToData, markers.length, polygons.length, polylines.length])
+  }, [ready, heat, heatRadius, heatMax, fitToData, markers.length, polygons.length, polylines.length])
+
+  // Zone names only when zoomed in enough to read them
+  useEffect(() => {
+    const map = mapRef.current
+    if (!ready || !map || !containerRef.current) return
+    const el = containerRef.current
+    const sync = () => el.classList.toggle("jr-labels-off", map.getZoom() < 15)
+    sync()
+    map.on("zoomend", sync)
+    return () => {
+      map.off("zoomend", sync)
+    }
+  }, [ready])
 
   // External focus requests
   useEffect(() => {
@@ -342,27 +411,69 @@ export default function CityMap({
   return (
     <div
       className={cn(
-        "relative isolate overflow-hidden rounded-xl border border-border bg-muted",
+        "relative isolate overflow-hidden rounded-lg border border-border bg-muted",
         resolvedTheme === "dark" && "jr-map-dark",
         className,
       )}
     >
       <div ref={containerRef} className="absolute inset-0" role="region" aria-label={ariaLabel} />
       {!ready && !failed && (
-        <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
+        <div className="absolute inset-0 flex items-center justify-center text-sm text-secondary">
           <span className="animate-pulse">Loading map…</span>
         </div>
       )}
       {tilesBlocked && !failed && (
         <div className="pointer-events-none absolute inset-x-0 top-2 z-[450] flex justify-center px-3">
-          <span className="rounded-full border border-border bg-card/95 px-3 py-1 text-[11px] text-muted-foreground shadow">
+          <span className="rounded-full border border-border bg-surface px-3 py-1 text-2xs text-secondary shadow-sm">
             Street map unavailable on this network. Data layers are still shown.
           </span>
         </div>
       )}
+      {legend && ready && !failed && <Legend legend={legend} defaultOpen={(containerRef.current?.clientHeight ?? 400) >= 320} />}
       {failed && (
-        <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">
+        <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-secondary">
           The map could not be loaded. Check your internet connection and refresh the page.
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Legend({ legend, defaultOpen = true }: { legend: MapLegend; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="absolute bottom-6 left-2 z-[450] max-w-[230px] rounded-md border border-border bg-surface p-2 text-2xs text-primary shadow-md">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-2 font-semibold"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+      >
+        {legend.title ?? "Legend"} <span aria-hidden="true">{open ? "−" : "+"}</span>
+      </button>
+      {open && (
+        <div className="mt-1.5 space-y-1">
+          {legend.heat && (
+            <div>
+              <div className="h-2 w-full rounded-full" style={{ background: HEAT_CSS }} />
+              <div className="mt-0.5 flex justify-between text-secondary"><span>{legend.heat.low}</span><span>{legend.heat.high}</span></div>
+            </div>
+          )}
+          {legend.items?.map((it) => (
+            <div key={it.label} className="flex items-center gap-2">
+              {it.shape === "line" ? (
+                <span className="h-1 w-4 shrink-0 rounded-full" style={{ background: it.color }} />
+              ) : it.shape === "area" ? (
+                <span className="h-3 w-4 shrink-0 rounded-sm border" style={{ borderColor: it.color, background: `${it.color}33` }} />
+              ) : it.shape === "number" ? (
+                <span className="jr-num-marker !h-4 !w-4 shrink-0 !text-[9px]" style={{ background: it.color }}>1</span>
+              ) : (
+                <span className="h-3 w-3 shrink-0 rounded-full border-2 border-white shadow-sm" style={{ background: it.color }} />
+              )}
+              <span>{it.label}</span>
+            </div>
+          ))}
+          {legend.note && <p className="text-2xs text-secondary">{legend.note}</p>}
         </div>
       )}
     </div>

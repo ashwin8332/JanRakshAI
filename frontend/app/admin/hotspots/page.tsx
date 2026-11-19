@@ -1,778 +1,451 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo } from "react"
-import CityMap, { type HeatPoint, type LatLng, type MapMarker, type MapPolygon, zonePoints } from "@/components/city-map"
-import { titleCase } from "@/lib/format"
-import Link from "next/link"
-import { toast } from "sonner"
-import { 
-  Search,
-  MapPin, 
-  TrendingUp, 
-  Clock, 
-  AlertTriangle,
-  ChevronDown,
-  SlidersHorizontal,
-  Bookmark,
-  X,
-  Layers,
-  Info,
-  RefreshCw,
-  Shield,
-  Users,
-  Eye,
-  Zap,
-  Sun,
-  Moon,
-  ChevronRight,
-  BarChart3,
-  Activity
-} from "lucide-react"
-import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { zonesAPI, hotspotsAPI, patrolsAPI, errorMessage } from "@/lib/api"
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Car, Flame, Layers, MapPin, RefreshCw, Search } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid, GridSpan } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { TextInput } from "@astryxdesign/core/TextInput"
+import { Selector } from "@astryxdesign/core/Selector"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList"
+import { ProgressBar } from "@astryxdesign/core/ProgressBar"
+import { Divider } from "@astryxdesign/core/Divider"
+import { Spinner } from "@astryxdesign/core/Spinner"
+import CityMap, { type HeatPoint, type LatLng, type MapLegend, type MapMarker, type MapPolygon, RISK_LEGEND, levelColor, zoneCenter, zonePoints } from "@/components/city-map"
+import { BasisNote, DriverList, EmptyState, ErrorState, LevelToken, ListSkeleton, Page, PageSection, type Driver } from "@/components/page-states"
+import { RiskTimeline } from "@/components/risk-timeline"
+import { errorMessage, hotspotsAPI, patrolsAPI, predictionsAPI, zonesAPI } from "@/lib/api"
+import { percent, titleCase } from "@/lib/format"
+import { toast } from "@/lib/notify"
 import type { Zone } from "@/app/api/index"
+import type { LikelyCrime, Outlook, OutlookZone } from "@/types/ai"
 
-// Crime record from CSV
 interface Crime {
   id: number
   timestamp: string
   hour: number
-  dayOfWeek: number
-  isWeekend: boolean
-  month: number
   zoneId: string
-  zoneType: string
   latitude: number
   longitude: number
   category: string
   subtype: string
   severity: number
-  season: string
-  weather: string
-  isHoliday: boolean
-  holidayName: string
 }
 
-// Crime summary stats
-interface CrimeSummary {
+interface Summary {
   totalCrimes: number
-  byCategory: Record<string, number>
   byZone: Record<string, { count: number; avgSeverity: number }>
-  byHour: Record<string, number>
-  bySeverity: Record<string, number>
-  byWeather: Record<string, number>
 }
 
-// Processed zone with crime stats
-interface ZoneWithStats extends Zone {
-  crimeCount: number
-  avgSeverity: number
+interface TimelineHour {
+  hour: number
+  time: string
+  risk_level: string
+  combined_risk: number
+  confidence: number
+  predicted_category: string
+  drivers: Driver[]
+  likely_crimes: LikelyCrime[]
+  history: { incidentsAtHour: number; zoneTotal: number; years: number }
+  basis: string
+}
+
+interface Cluster {
+  lat: number
+  lng: number
+  count: number
   topCrime: string
-  riskLevel: "high" | "medium" | "low"
-  trend: string
+  topCrimeShare: number
+  avgSeverity: number
 }
 
-type FilterStatus = "all" | "high" | "medium" | "low"
-type SortBy = "risk" | "incidents" | "name"
-type MapLayer = "heatmap" | "crimes" | "zones"
+type Layer = "heat" | "incidents" | "zones"
+type LevelFilter = "all" | "critical" | "high" | "medium" | "low"
 
-// Borivali bounds
-const BORIVALI_BOUNDS = {
-  north: 19.255,
-  south: 19.210,
-  west: 72.800,
-  east: 72.875,
-}
-const BORIVALI_CENTER = { lat: 19.23, lng: 72.86 }
+const SEVERITY_COLOR = ["#22c55e", "#22c55e", "#eab308", "#f97316", "#ef4444"]
 
-// Extract coordinates from zone coords field
-function getZoneCenter(coords: any): { lat: number; lng: number } {
-  if (!coords) return BORIVALI_CENTER
-  
-  try {
-    // Handle array of [lat, lng] pairs (polygon)
-    if (Array.isArray(coords) && coords.length > 0) {
-      if (Array.isArray(coords[0])) {
-        // Calculate centroid
-        let sumLat = 0, sumLng = 0
-        coords.forEach((point: number[]) => {
-          sumLat += point[0] || 0
-          sumLng += point[1] || 0
-        })
-        return {
-          lat: sumLat / coords.length,
-          lng: sumLng / coords.length
-        }
-      }
-      // Single [lat, lng]
-      return { lat: coords[0], lng: coords[1] }
-    }
-    
-    // Handle {lat, lng} object
-    if (typeof coords === 'object' && 'lat' in coords) {
-      return { lat: coords.lat, lng: coords.lng }
-    }
-  } catch (e) {
-    console.warn("Error parsing coords:", e)
-  }
-  
-  return BORIVALI_CENTER
+const ZONE_ITEMS = RISK_LEGEND.map((r) => ({ ...r, label: `${r.label} risk this hour`, shape: "area" as const }))
+const LEGENDS: Record<"heat" | "incidents" | "zones", MapLegend> = {
+  heat: { title: "Heatmap", heat: { low: "Few past incidents", high: "Many" }, items: ZONE_ITEMS, note: "Colour shows where past incidents concentrate, weighted by severity. Zone outlines show risk this hour." },
+  incidents: {
+    title: "Incidents",
+    items: [
+      { color: "#22c55e", label: "Severity 1 (minor)" },
+      { color: "#eab308", label: "Severity 2" },
+      { color: "#f97316", label: "Severity 3" },
+      { color: "#ef4444", label: "Severity 4 (violent)" },
+      ...ZONE_ITEMS,
+    ],
+    note: "Each dot is one past incident. Select a dot for details.",
+  },
+  zones: { title: "Zones", items: ZONE_ITEMS, note: "Select a zone for its forecast and reasons." },
 }
 
-export default function HotspotAnalysis() {
-  // Data state
-  const [zones, setZones] = useState<ZoneWithStats[]>([])
+function HotspotsInner() {
+  const router = useRouter()
+  const params = useSearchParams()
+  const [zones, setZones] = useState<Zone[]>([])
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [now, setNow] = useState<Outlook | null>(null)
   const [crimes, setCrimes] = useState<Crime[]>([])
-  const [crimeSummary, setCrimeSummary] = useState<CrimeSummary | null>(null)
-  const [selectedZone, setSelectedZone] = useState<ZoneWithStats | null>(null)
-  
-  // UI state
-  const [searchQuery, setSearchQuery] = useState("")
-  const [filterStatus, setFilterStatus] = useState<FilterStatus>("all")
-  const [sortBy, setSortBy] = useState<SortBy>("risk")
-  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([])
-  const [activeLayer, setActiveLayer] = useState<MapLayer>("heatmap")
-  
-  // Loading state
-  const [isLoading, setIsLoading] = useState(true)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  
-  // Map refs
+  const [layer, setLayer] = useState<Layer>("heat")
+  const [query, setQuery] = useState("")
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>("all")
+  const selectedId = params.get("zone")
 
-  // Fetch all data
-  const fetchData = useCallback(async () => {
-    setIsLoading(true)
+  const load = useCallback(async () => {
+    setLoading(true)
     setError(null)
-    
     try {
-      // Fetch zones from database and crime summary
-      const [zonesData, summaryData, crimesData] = await Promise.all([
+      const [z, s, o, c] = await Promise.all([
         zonesAPI.getAll(),
         hotspotsAPI.getCrimesSummary(),
-        hotspotsAPI.getCrimes()
+        predictionsAPI.getOutlook(1, 30),
+        hotspotsAPI.getCrimes(3000).catch(() => []),
       ])
-      
-      
-      // Process zones with crime stats
-      const processedZones: ZoneWithStats[] = (zonesData || []).map((zone: Zone) => {
-        const zoneStats = summaryData?.byZone?.[zone.zoneId] || { count: 0, avgSeverity: 0 }
-        const riskScore = zone.riskBase || 0.5
-        
-        // Find top crime for this zone
-        const zoneCrimes = crimesData?.filter((c: Crime) => c.zoneId === zone.zoneId) || []
-        const crimeCategories: Record<string, number> = {}
-        zoneCrimes.forEach((c: Crime) => {
-          crimeCategories[c.subtype] = (crimeCategories[c.subtype] || 0) + 1
-        })
-        const topCrime = Object.entries(crimeCategories).sort((a, b) => b[1] - a[1])[0]?.[0] || "N/A"
-        
-        return {
-          ...zone,
-          crimeCount: zoneStats.count,
-          avgSeverity: zoneStats.avgSeverity,
-          topCrime: topCrime.replace(/_/g, " ").replace(/\b\w/g, l => l.toUpperCase()),
-          riskLevel: riskScore >= 0.7 ? "high" : riskScore >= 0.4 ? "medium" : "low",
-          trend: riskScore > 0.5 ? `+${Math.round((riskScore - 0.5) * 100)}%` : `-${Math.round((0.5 - riskScore) * 100)}%`
-        }
-      })
-      
-      // Sort by risk
-      processedZones.sort((a, b) => (b.riskBase || 0) - (a.riskBase || 0))
-      
-      setZones(processedZones)
-      setCrimes(crimesData || [])
-      setCrimeSummary(summaryData)
-      
-      // Select first zone if none selected
-      // Pre-select the riskiest zone on large screens only (on phones the panel would cover the map)
-      if (processedZones.length > 0 && !selectedZone && window.innerWidth >= 1024) {
-        setSelectedZone(processedZones[0])
-        setBookmarkedIds([processedZones[0].id, processedZones[2]?.id].filter(Boolean))
-      }
-      
+      setZones(z)
+      setSummary(s)
+      setNow(o)
+      setCrimes(c)
     } catch (err) {
-      console.error("Error fetching hotspot data:", err)
-      setError("Failed to load data. Please ensure the backend is running.")
+      setError(errorMessage(err, "Could not load hotspot data."))
     } finally {
-      setIsLoading(false)
+      setLoading(false)
     }
-  }, [selectedZone])
-
-  useEffect(() => {
-    fetchData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ── Map layers (free Leaflet / OpenStreetMap map) ─────────────────────
-  const severityColor = (sev: number) =>
-    sev >= 4 ? "#ef4444" : sev >= 3 ? "#f97316" : sev >= 2 ? "#eab308" : "#22c55e"
-  const zoneColor = (level: string) => (level === "high" ? "#ef4444" : level === "medium" ? "#f59e0b" : "#22c55e")
+  useEffect(() => {
+    load()
+  }, [load])
 
-  const heatPoints: HeatPoint[] = useMemo(
-    () => (activeLayer === "heatmap" ? crimes.map((c) => [c.latitude, c.longitude, c.severity / 4] as HeatPoint) : []),
-    [crimes, activeLayer],
+  const nowByZone = useMemo(() => new Map((now?.zones ?? []).map((z) => [z.zoneId, z])), [now])
+  const select = (id: string | null) => router.replace(id ? `/admin/hotspots?zone=${id}` : "/admin/hotspots", { scroll: false })
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return zones
+      .map((z) => ({ zone: z, now: nowByZone.get(z.id), count: summary?.byZone?.[z.zoneId]?.count ?? 0 }))
+      .filter((r) => !q || r.zone.name.toLowerCase().includes(q) || r.zone.type.toLowerCase().includes(q))
+      .filter((r) => levelFilter === "all" || (r.now?.riskLevel ?? "").toLowerCase() === levelFilter)
+      .sort((a, b) => (b.now?.combinedRisk ?? 0) - (a.now?.combinedRisk ?? 0))
+  }, [zones, nowByZone, summary, query, levelFilter])
+
+  const selected = zones.find((z) => z.id === selectedId) ?? null
+
+  const heat: HeatPoint[] = useMemo(
+    () => (layer === "heat" ? crimes.map((c) => [c.latitude, c.longitude, c.severity / 4] as HeatPoint) : []),
+    [crimes, layer],
   )
-
-  const mapMarkers: MapMarker[] = useMemo(() => {
-    if (activeLayer === "crimes") {
-      return crimes.slice(0, 800).map((crime) => ({
-        id: `crime-${crime.id}`,
-        position: [crime.latitude, crime.longitude] as LatLng,
-        color: severityColor(crime.severity),
-        radius: 3 + crime.severity,
-        popup: {
-          title: titleCase(crime.subtype),
-          subtitle: titleCase(crime.category),
-          rows: [
-            ["Date", (crime.timestamp || "").split(" ")[0] || "—"],
-            ["Hour", `${String(crime.hour).padStart(2, "0")}:00`],
-            ["Zone", titleCase(crime.zoneId)],
-            ["Severity", `${crime.severity}/4`],
-            ["Weather", titleCase(crime.weather)],
-          ] as [string, string][],
-        },
-      }))
-    }
-    if (activeLayer === "zones") {
-      return zones.flatMap((zone) => {
-        const c = getZoneCenter(zone.coords)
-        return [{
-          id: `zone-${zone.id}`,
-          position: [c.lat, c.lng] as LatLng,
-          color: zoneColor(zone.riskLevel),
-          radius: zone.id === selectedZone?.id ? 14 : 10,
-          tooltip: `${zone.name} · ${Math.round((zone.riskBase || 0) * 100)}% risk`,
-          onClick: () => setSelectedZone(zone),
-        }]
-      })
-    }
-    return []
-  }, [crimes, zones, activeLayer, selectedZone?.id])
-
-  const mapPolygons: MapPolygon[] = useMemo(
+  const markers: MapMarker[] = useMemo(() => {
+    if (layer !== "incidents") return []
+    const list = selected ? crimes.filter((c) => c.zoneId === selected.zoneId) : crimes.slice(0, 900)
+    return list.map((c) => ({
+      id: `c-${c.id}`,
+      position: [c.latitude, c.longitude] as LatLng,
+      color: SEVERITY_COLOR[c.severity] ?? "#94a3b8",
+      radius: 3 + c.severity,
+      popup: {
+        title: titleCase(c.subtype),
+        subtitle: titleCase(c.category),
+        rows: [
+          ["Date", (c.timestamp || "").split(" ")[0] || "-"],
+          ["Hour", `${String(c.hour).padStart(2, "0")}:00`],
+          ["Severity", `${c.severity} of 4`],
+        ] as [string, string][],
+      },
+    }))
+  }, [crimes, layer, selected])
+  const polygons: MapPolygon[] = useMemo(
     () =>
-      zones.map((zone) => ({
-        id: `poly-${zone.id}`,
-        points: zonePoints(zone.coords),
-        color: zoneColor(zone.riskLevel),
-        fillOpacity: zone.id === selectedZone?.id ? 0.35 : activeLayer === "zones" ? 0.18 : 0.05,
-        tooltip: zone.name,
-        onClick: () => setSelectedZone(zone),
-      })),
-    [zones, selectedZone?.id, activeLayer],
+      zones.map((z) => {
+        const n = nowByZone.get(z.id)
+        return {
+          id: z.id,
+          points: zonePoints(z.coords),
+          color: levelColor(n?.riskLevel),
+          fillOpacity: z.id === selectedId ? 0.35 : layer === "zones" ? 0.22 : 0.06,
+          label: z.name,
+          tooltip: `${z.name} · ${n ? `${n.riskLevel} ${percent(n.combinedRisk)}` : "no forecast"}`,
+          onClick: () => select(z.id),
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [zones, nowByZone, selectedId, layer],
   )
+  const focus = useMemo(() => {
+    const c = selected ? zoneCenter(selected.coords) : null
+    return c ? { position: c, zoom: 16 } : null
+  }, [selected])
 
-  const mapFocus = useMemo(() => {
-    if (!selectedZone) return null
-    const c = getZoneCenter(selectedZone.coords)
-    return { position: [c.lat, c.lng] as LatLng, zoom: 16 }
-  }, [selectedZone])
+  return (
+    <Page
+      title="Hotspots"
+      description="Where crime concentrates, how risky each zone is this hour, and the evidence behind it."
+      actions={<Button label="Refresh" variant="secondary" size="sm" icon={<Icon icon={RefreshCw} size="sm" />} isLoading={loading && zones.length > 0} onClick={load} />}
+    >
+      {error && !zones.length ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : (
+        <Grid columns={1} gap={6} className="lg:grid-cols-3">
+          <GridSpan className="lg:col-span-2">
+            <VStack gap={4}>
+              <Card padding={0}>
+                <VStack gap={0}>
+                  <HStack gap={3} hAlign="between" vAlign="center" wrap="wrap" padding={3}>
+                    <SegmentedControl label="Map layer" value={layer} onChange={(v) => setLayer(v as Layer)} size="sm">
+                      <SegmentedControlItem value="heat" label="Heatmap" icon={<Icon icon={Flame} size="xsm" />} />
+                      <SegmentedControlItem value="incidents" label="Incidents" icon={<Icon icon={MapPin} size="xsm" />} />
+                      <SegmentedControlItem value="zones" label="Zones" icon={<Icon icon={Layers} size="xsm" />} />
+                    </SegmentedControl>
+                    <Text type="supporting">
+                      {summary ? `${summary.totalCrimes.toLocaleString("en-IN")} incidents, 2024 to 2025` : "Loading"}
+                      {layer === "incidents" && !selected ? ". Showing 900 sampled incidents; pick a zone to see all of its own." : ""}
+                    </Text>
+                  </HStack>
+                  <CityMap
+                    className="h-[420px] rounded-none border-0 lg:h-[560px]"
+                    heat={heat}
+                    markers={markers}
+                    polygons={polygons}
+                    focus={focus}
+                    fitToData={!selected}
+                    ariaLabel="Crime hotspot map"
+                    legend={LEGENDS[layer]}
+                  />
+                </VStack>
+              </Card>
+              {selected && <ZoneDetail zone={selected} now={nowByZone.get(selected.id)} incidents={summary?.byZone?.[selected.zoneId]} onClose={() => select(null)} />}
+            </VStack>
+          </GridSpan>
 
-  const [deploying, setDeploying] = useState(false)
-  const deployPatrol = async (zone: ZoneWithStats) => {
-    setDeploying(true)
+          <Card>
+            <PageSection title="Zones" description="Sorted by risk this hour. Select one for the explanation.">
+              <HStack gap={2} wrap="wrap">
+                <TextInput label="Search zones" isLabelHidden placeholder="Search by name or type" value={query} onChange={setQuery} startIcon={Search} hasClear width="100%" />
+                <Selector
+                  label="Risk level"
+                  isLabelHidden
+                  value={levelFilter}
+                  onChange={(v) => setLevelFilter(v as LevelFilter)}
+                  options={[
+                    { value: "all", label: "All levels" },
+                    { value: "critical", label: "Critical" },
+                    { value: "high", label: "High" },
+                    { value: "medium", label: "Medium" },
+                    { value: "low", label: "Low" },
+                  ]}
+                  width="100%"
+                />
+              </HStack>
+              {loading && !zones.length ? (
+                <ListSkeleton rows={8} />
+              ) : rows.length === 0 ? (
+                <EmptyState icon={MapPin} title="No zones match" description="Clear the search or choose another level." />
+              ) : (
+                <VStack gap={0} isScrollable className="max-h-[600px]">
+                <List hasDividers edge="flush" density="compact">
+                  {rows.map(({ zone, now: n, count }) => (
+                    <ListItem
+                      key={zone.id}
+                      isSelected={zone.id === selectedId}
+                      onClick={() => select(zone.id)}
+                      label={zone.name}
+                      description={`${titleCase(zone.type)} · ${count.toLocaleString("en-IN")} past incidents`}
+                      endContent={n ? <LevelToken level={n.riskLevel} suffix={percent(n.combinedRisk)} /> : undefined}
+                    />
+                  ))}
+                </List>
+                </VStack>
+              )}
+            </PageSection>
+          </Card>
+        </Grid>
+      )}
+    </Page>
+  )
+}
+
+function ZoneDetail({
+  zone,
+  now,
+  incidents,
+  onClose,
+}: {
+  zone: Zone
+  now?: OutlookZone
+  incidents?: { count: number; avgSeverity: number }
+  onClose: () => void
+}) {
+  const [timeline, setTimeline] = useState<TimelineHour[] | null>(null)
+  const [clusters, setClusters] = useState<Cluster[] | null>(null)
+  const [view, setView] = useState<"now" | "peak">("now")
+  const [creating, setCreating] = useState(false)
+  const hourNow = new Date().getHours()
+
+  useEffect(() => {
+    let alive = true
+    setTimeline(null)
+    setClusters(null)
+    predictionsAPI.getZoneTimeline(zone.id).then((t) => alive && setTimeline(t.timeline)).catch(() => alive && setTimeline([]))
+    hotspotsAPI.getClusters(zone.id, hourNow, 4, 4).then((c) => alive && setClusters(c.clusters)).catch(() => alive && setClusters([]))
+    return () => {
+      alive = false
+    }
+  }, [zone.id, hourNow])
+
+  const peak = timeline?.reduce((a, b) => (b.combined_risk > a.combined_risk ? b : a), timeline[0])
+  const shown = timeline ? (view === "peak" && peak ? peak : timeline[hourNow]) : null
+
+  const planPatrol = async () => {
+    if (!clusters?.length) return
+    setCreating(true)
     try {
-      const points = zonePoints(zone.coords).slice(0, 6)
+      const pad = (n: number) => String(n).padStart(2, "0")
+      const d = new Date()
+      const start = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hourNow)}:00`
+      const end = new Date(d.getTime() + 4 * 3600_000)
+      const endStr = `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}T${pad(end.getHours())}:00`
+      const checkpoints = clusters.map((c, i) => ({
+        id: i + 1,
+        name: `${zone.name}: ${c.topCrime.toLowerCase()} cluster`,
+        detail: `${c.count} past incidents here between ${pad(hourNow)}:00 and ${pad((hourNow + 4) % 24)}:00, mostly ${c.topCrime.toLowerCase()}.`,
+        lat: c.lat,
+        lng: c.lng,
+        zone: zone.id,
+        incidents: c.count,
+      }))
       const patrol = await patrolsAPI.create({
-        zoneId: zone.zoneId,
-        checkpoints: points.map(([lat, lng], i) => ({ id: i + 1, name: `${zone.name} - Point ${i + 1}`, lat, lng, zone: zone.id })),
-        totalCheckpoints: points.length,
-        routeData: { route_coords: points, patrolType: "Hotspot response" },
+        zoneId: zone.id,
+        scheduledStart: start,
+        scheduledEnd: endStr,
+        checkpoints,
+        totalCheckpoints: checkpoints.length,
+        patrolType: "Hotspot response",
+        routeData: {
+          route_coords: checkpoints.map((c) => [c.lat, c.lng]),
+          patrolType: "Hotspot response",
+          reasons: [
+            `Created from the hotspot view for ${zone.name}${now ? ` (${now.riskLevel} risk, ${percent(now.combinedRisk)})` : ""}.`,
+            `Stops are the zone's busiest incident clusters for the next four hours.`,
+          ],
+        },
       })
-      toast.success(`Patrol ${patrol.patrolNumber} created for ${zone.name}`, {
-        description: "Assign officers to it from the Patrols page.",
-      })
+      toast.success(`Patrol ${patrol.patrolNumber} created for ${zone.name}. Assign officers on the Patrols page.`)
     } catch (err) {
       toast.error(errorMessage(err, "Could not create the patrol."))
     } finally {
-      setDeploying(false)
+      setCreating(false)
     }
   }
 
-  // Filter and sort zones
-  const filteredZones = zones
-    .filter(zone => {
-      const matchesSearch = zone.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        zone.topCrime.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        zone.type.toLowerCase().includes(searchQuery.toLowerCase())
-      const matchesFilter = filterStatus === "all" ||
-        (filterStatus === "high" && zone.riskLevel === "high") ||
-        (filterStatus === "medium" && zone.riskLevel === "medium") ||
-        (filterStatus === "low" && zone.riskLevel === "low")
-      return matchesSearch && matchesFilter
-    })
-    .sort((a, b) => {
-      if (sortBy === "risk") return (b.riskBase || 0) - (a.riskBase || 0)
-      if (sortBy === "incidents") return b.crimeCount - a.crimeCount
-      return a.name.localeCompare(b.name)
-    })
-
-  const toggleBookmark = (id: string) => {
-    setBookmarkedIds(prev => 
-      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
-    )
-  }
-
-  const getRiskColor = (level: string) => {
-    if (level === "high") return "text-red-600 dark:text-red-400"
-    if (level === "medium") return "text-amber-600 dark:text-amber-400"
-    return "text-emerald-600 dark:text-emerald-400"
-  }
-
-  const getRiskBgColor = (level: string) => {
-    if (level === "high") return "bg-red-500/20 border-red-500/30"
-    if (level === "medium") return "bg-amber-500/20 border-amber-500/30"
-    return "bg-emerald-500/20 border-emerald-500/30"
-  }
-
-  // Calculate stats
-  const stats = {
-    totalCrimes: crimeSummary?.totalCrimes || 0,
-    highRiskZones: zones.filter(z => z.riskLevel === "high").length,
-    avgSeverity: crimes.length > 0 
-      ? (crimes.reduce((sum, c) => sum + c.severity, 0) / crimes.length).toFixed(1)
-      : "0",
-    topCategory: crimeSummary?.byCategory 
-      ? Object.entries(crimeSummary.byCategory).sort((a, b) => b[1] - a[1])[0]?.[0] || "N/A"
-      : "N/A"
-  }
-
-  // Time-of-day risk from the real hourly incident distribution
-  const timeBasedRisk = (() => {
-    const byHour = crimeSummary?.byHour ?? {}
-    const buckets = [
-      { time: "12 AM - 6 AM", hours: [0, 1, 2, 3, 4, 5] },
-      { time: "6 AM - 12 PM", hours: [6, 7, 8, 9, 10, 11] },
-      { time: "12 PM - 6 PM", hours: [12, 13, 14, 15, 16, 17] },
-      { time: "6 PM - 12 AM", hours: [18, 19, 20, 21, 22, 23] },
-    ].map((b) => ({ time: b.time, count: b.hours.reduce((s, h) => s + (byHour[String(h)] || 0), 0) }))
-    const max = Math.max(1, ...buckets.map((b) => b.count))
-    return buckets.map((b) => {
-      const r = b.count / max
-      return {
-        time: b.time,
-        risk: r >= 0.85 ? "High" : r >= 0.6 ? "Medium" : "Low",
-        color: r >= 0.85 ? "destructive" : r >= 0.6 ? "warning" : "success",
-      }
-    })
-  })()
-
   return (
-    <div className="flex flex-col bg-background lg:h-[calc(100dvh-4rem)] lg:flex-row lg:overflow-hidden">
-      {/* Left Sidebar */}
-      <div className="order-2 flex w-full flex-shrink-0 flex-col border-t border-border bg-card lg:order-1 lg:w-80 lg:border-r lg:border-t-0">
-        {/* Header */}
-        <div className="p-4 border-b border-border">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <div className="h-8 w-8 rounded-lg bg-primary/20 flex items-center justify-center">
-                <AlertTriangle className="h-4 w-4 text-primary" />
-              </div>
-              <span className="font-semibold text-foreground">Crime Hotspots</span>
-            </div>
-            <div className="flex gap-1">
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={fetchData} aria-label="Refresh data">
-                <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-              </Button>
-            </div>
-          </div>
+    <Card>
+      <VStack gap={4}>
+        <HStack gap={3} hAlign="between" vAlign="start" wrap="wrap">
+          <VStack gap={1}>
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              <Heading level={2}>{zone.name}</Heading>
+              {now && <LevelToken level={now.riskLevel} size="md" suffix={percent(now.combinedRisk)} />}
+            </HStack>
+            <Text type="supporting">
+              {titleCase(zone.type)} · {incidents ? `${incidents.count.toLocaleString("en-IN")} past incidents, average severity ${incidents.avgSeverity} of 4` : "No incident history"}
+            </Text>
+          </VStack>
+          <HStack gap={2}>
+            <Button label="Plan patrol here" icon={<Icon icon={Car} size="sm" />} isLoading={creating} isDisabled={!clusters?.length} onClick={planPatrol} />
+            <Button label="Close" variant="secondary" onClick={onClose} />
+          </HStack>
+        </HStack>
 
-          {/* Quick Stats */}
-          <div className="grid grid-cols-2 gap-2 mb-4">
-            <div className="bg-muted/50 rounded-lg p-2">
-              <p className="text-xs text-muted-foreground">Total Crimes</p>
-              <p className="text-lg font-bold text-foreground">{stats.totalCrimes.toLocaleString()}</p>
-            </div>
-            <div className="bg-red-500/10 rounded-lg p-2">
-              <p className="text-xs text-muted-foreground">High Risk Zones</p>
-              <p className="text-lg font-bold text-red-600 dark:text-red-400">{stats.highRiskZones}</p>
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Search zones, crimes..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-background border border-border rounded-lg text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/25"
-            />
-          </div>
-        </div>
-
-        {/* Filters */}
-        <div className="p-4 border-b border-border">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-3">
-            <span>Filter:</span>
-            <span className="ml-auto">Sort:</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1 bg-transparent text-xs">
-                  {filterStatus === "all" ? "All Zones" : `${filterStatus.charAt(0).toUpperCase() + filterStatus.slice(1)} Risk`}
-                  <ChevronDown className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem onClick={() => setFilterStatus("all")}>All Zones</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setFilterStatus("high")}>High Risk</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setFilterStatus("medium")}>Medium Risk</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setFilterStatus("low")}>Low Risk</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-1 bg-transparent text-xs">
-                  {sortBy === "risk" ? "Risk" : sortBy === "incidents" ? "Incidents" : "Name"}
-                  <ChevronDown className="h-3 w-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem onClick={() => setSortBy("risk")}>Risk Level</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setSortBy("incidents")}>Incidents</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setSortBy("name")}>Name</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1 ml-auto bg-transparent text-xs"
-              aria-label="Reset filters"
-              title="Reset filters"
-              disabled={filterStatus === "all" && sortBy === "risk" && !searchQuery}
-              onClick={() => { setFilterStatus("all"); setSortBy("risk"); setSearchQuery("") }}
-            >
-              <SlidersHorizontal className="h-3 w-3" /> Reset
-            </Button>
-          </div>
-        </div>
-
-        {/* Zone List */}
-        <div className="max-h-[60vh] flex-1 overflow-y-auto lg:max-h-none">
-          {isLoading ? (
-            <div className="flex items-center justify-center h-full">
-              <div className="text-center">
-                <RefreshCw className="h-6 w-6 animate-spin mx-auto text-primary mb-2" />
-                <p className="text-muted-foreground text-sm">Loading zones...</p>
-              </div>
-            </div>
-          ) : error ? (
-            <div className="p-4 text-center">
-              <AlertTriangle className="h-8 w-8 mx-auto text-destructive mb-2" />
-              <p className="text-sm text-muted-foreground">{error}</p>
-              <Button size="sm" className="mt-3" onClick={fetchData}>Retry</Button>
-            </div>
-          ) : filteredZones.length === 0 ? (
-            <div className="flex items-center justify-center h-full">
-              <p className="text-muted-foreground text-sm">No zones found</p>
-            </div>
+        <PageSection title="Risk across today" description="Each bar is one hour; the outlined bar is now.">
+          {timeline === null ? (
+            <Spinner label="Loading forecast" />
           ) : (
-            filteredZones.map((zone) => (
-              <button
-                key={zone.id}
-                onClick={() => setSelectedZone(zone)}
-                className={`w-full flex items-center gap-3 p-4 border-l-2 transition-all text-left ${
-                  selectedZone?.id === zone.id 
-                    ? "bg-primary/10 border-l-primary" 
-                    : "border-l-transparent hover:bg-secondary/50"
-                }`}
-              >
-                <div className={`flex h-10 w-10 items-center justify-center rounded-xl text-sm font-bold ${getRiskBgColor(zone.riskLevel)} border`}>
-                  <span className={getRiskColor(zone.riskLevel)}>{Math.round((zone.riskBase || 0.5) * 100)}</span>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{zone.name}</p>
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <span>{zone.crimeCount} incidents</span>
-                    <span className="text-muted-foreground/50">•</span>
-                    <span className={getRiskColor(zone.riskLevel)}>{zone.type}</span>
-                  </p>
-                </div>
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    toggleBookmark(zone.id)
-                  }}
-                  className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                    bookmarkedIds.includes(zone.id) 
-                      ? "text-primary" 
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <Bookmark className={`h-4 w-4 ${bookmarkedIds.includes(zone.id) ? "fill-current" : ""}`} />
-                </div>
-              </button>
-            ))
+            <RiskTimeline
+              label={`Risk by hour for ${zone.name}`}
+              currentHour={hourNow}
+              points={timeline.map((t) => ({ hour: t.hour, value: t.combined_risk, level: t.risk_level }))}
+            />
           )}
-        </div>
+        </PageSection>
 
-        {/* Layer Controls */}
-        <div className="p-4 border-t border-border">
-          <p className="text-xs text-muted-foreground mb-2">Map Layer</p>
-          <div className="flex gap-2">
-            <Button
-              variant={activeLayer === "heatmap" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveLayer("heatmap")}
-              className="flex-1"
-            >
-              <Layers className="h-3 w-3 mr-1" />
-              Heat
-            </Button>
-            <Button
-              variant={activeLayer === "crimes" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveLayer("crimes")}
-              className="flex-1"
-            >
-              <MapPin className="h-3 w-3 mr-1" />
-              Crimes
-            </Button>
-            <Button
-              variant={activeLayer === "zones" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setActiveLayer("zones")}
-              className="flex-1"
-            >
-              <TrendingUp className="h-3 w-3 mr-1" />
-              Zones
-            </Button>
-          </div>
-        </div>
+        {shown && (
+          <Grid columns={{ minWidth: 280, repeat: "fit" }} gap={6}>
+            <VStack gap={3}>
+              <HStack gap={2} hAlign="between" vAlign="center" wrap="wrap">
+                <Heading level={3}>Why</Heading>
+                <SegmentedControl label="Explain which hour" value={view} onChange={(v) => setView(v as "now" | "peak")} size="sm">
+                  <SegmentedControlItem value="now" label={`Now (${shown && view === "now" ? shown.time : `${String(hourNow).padStart(2, "0")}:00`})`} />
+                  <SegmentedControlItem value="peak" label={`Peak (${peak?.time ?? "-"})`} />
+                </SegmentedControl>
+              </HStack>
+              <HStack gap={2} vAlign="center">
+                <LevelToken level={shown.risk_level} suffix={percent(shown.combined_risk)} />
+                <Text type="supporting">Model confidence {percent(shown.confidence)}</Text>
+              </HStack>
+              <DriverList drivers={shown.drivers} max={6} />
+              <BasisNote>{shown.basis}</BasisNote>
+            </VStack>
 
-        {/* Crime Distribution */}
-        {crimeSummary && (
-          <div className="p-4 border-t border-border max-h-40 overflow-y-auto">
-            <p className="text-xs font-medium text-foreground mb-3 flex items-center gap-2">
-              <BarChart3 className="h-3 w-3 text-primary" />
-              Crime Categories
-            </p>
-            <div className="space-y-2">
-              {Object.entries(crimeSummary.byCategory)
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 5)
-                .map(([category, count]) => (
-                  <div key={category} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-foreground capitalize">{category.replace(/_/g, " ")}</span>
-                      <span className="text-muted-foreground">{count}</span>
-                    </div>
-                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                      <div 
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${(count / stats.totalCrimes) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-            </div>
-          </div>
+            <VStack gap={4}>
+              <VStack gap={2}>
+                <Heading level={4}>Most likely incidents</Heading>
+                {shown.likely_crimes.length === 0 ? (
+                  <Text type="supporting">No breakdown available.</Text>
+                ) : (
+                  shown.likely_crimes.map((c) => (
+                    <VStack key={c.crime} gap={0.5}>
+                      <HStack hAlign="between">
+                        <Text type="body">{c.crime}</Text>
+                        <Text type="supporting" hasTabularNumbers>{percent(c.share)}</Text>
+                      </HStack>
+                      <ProgressBar label={`${c.crime} share`} isLabelHidden value={c.share * 100} variant={c.expectedSeverity >= 3 ? "error" : "accent"} />
+                    </VStack>
+                  ))
+                )}
+              </VStack>
+              <Divider />
+              <VStack gap={2}>
+                <Heading level={4}>Where, in the next 4 hours</Heading>
+                {clusters === null ? (
+                  <Spinner label="Finding clusters" />
+                ) : clusters.length === 0 ? (
+                  <Text type="supporting">No incident clusters recorded for these hours.</Text>
+                ) : (
+                  <List density="compact" edge="flush" listStyle="decimal">
+                    {clusters.map((c, i) => (
+                      <ListItem key={i} label={`${c.topCrime} cluster`} description={`${c.count} past incidents, ${percent(c.topCrimeShare)} of them ${c.topCrime.toLowerCase()}`} />
+                    ))}
+                  </List>
+                )}
+              </VStack>
+              <Divider />
+              <MetadataList columns={2}>
+                <MetadataListItem label="Street lighting">{percent(zone.lighting)}</MetadataListItem>
+                <MetadataListItem label="CCTV density">{percent(zone.cctvDensity)}</MetadataListItem>
+                <MetadataListItem label="Police presence">{percent(zone.policeScore)}</MetadataListItem>
+                <MetadataListItem label="Population density">{zone.popDensity.toLocaleString("en-IN")} / km²</MetadataListItem>
+              </MetadataList>
+            </VStack>
+          </Grid>
         )}
-      </div>
+      </VStack>
+    </Card>
+  )
+}
 
-      {/* Map Area */}
-      <div className="relative order-1 h-[55vh] min-h-[320px] flex-1 bg-muted/30 lg:order-2 lg:h-auto">
-        <CityMap
-          className="absolute inset-0 rounded-none border-0"
-          center={[BORIVALI_CENTER.lat, BORIVALI_CENTER.lng]}
-          zoom={14}
-          heat={heatPoints}
-          heatRadius={22}
-          markers={mapMarkers}
-          polygons={mapPolygons}
-          focus={mapFocus}
-          ariaLabel="Crime hotspot map"
-        />
-
-        {isLoading && !error && (
-          <div className="absolute inset-x-0 top-3 z-[500] flex justify-center">
-            <div className="flex items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading data…
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="absolute inset-0 z-[600] flex items-center justify-center bg-background/80 p-4">
-            <div className="max-w-md rounded-lg border border-destructive/50 bg-card p-6 text-center">
-              <AlertTriangle className="mx-auto mb-4 h-12 w-12 text-destructive" />
-              <h3 className="mb-2 text-lg font-semibold text-foreground">Couldn&apos;t load hotspot data</h3>
-              <p className="mb-4 text-sm text-muted-foreground">{error}</p>
-              <Button onClick={fetchData}>Try again</Button>
-            </div>
-          </div>
-        )}
-
-        {/* Selected Zone Detail Panel */}
-        {selectedZone && (
-          <div className="absolute left-3 right-3 top-3 z-[700] sm:left-6 sm:right-auto sm:top-6 sm:w-80">
-            <div className="bg-card rounded-xl border border-border shadow-2xl overflow-hidden">
-              {/* Header */}
-              <div className="p-4 border-b border-border">
-                <div className="flex items-start gap-3">
-                  <div className={`h-12 w-12 rounded-xl flex items-center justify-center border ${getRiskBgColor(selectedZone.riskLevel)}`}>
-                    <span className={`text-lg font-bold ${getRiskColor(selectedZone.riskLevel)}`}>
-                      {Math.round((selectedZone.riskBase || 0.5) * 100)}
-                    </span>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-semibold text-foreground truncate">{selectedZone.name}</h3>
-                    <p className={`text-xs mt-0.5 ${getRiskColor(selectedZone.riskLevel)}`}>
-                      {selectedZone.riskLevel.charAt(0).toUpperCase() + selectedZone.riskLevel.slice(1)} Risk Zone
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Type: {selectedZone.type}</p>
-                  </div>
-                  <button 
-                    onClick={() => setSelectedZone(null)}
-                    className="p-1 rounded-lg hover:bg-secondary text-muted-foreground"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Stats Grid */}
-              <div className="grid grid-cols-3 gap-2 p-4 border-b border-border">
-                <div className="text-center">
-                  <AlertTriangle className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
-                  <p className="text-lg font-bold text-foreground">{selectedZone.crimeCount}</p>
-                  <p className="text-xs text-muted-foreground">Incidents</p>
-                </div>
-                <div className="text-center">
-                  <Activity className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
-                  <p className="text-lg font-bold text-foreground">{selectedZone.avgSeverity.toFixed(1)}</p>
-                  <p className="text-xs text-muted-foreground">Avg Severity</p>
-                </div>
-                <div className="text-center">
-                  <TrendingUp className={`h-4 w-4 mx-auto mb-1 ${selectedZone.trend.startsWith("+") ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`} />
-                  <p className={`text-lg font-bold ${selectedZone.trend.startsWith("+") ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
-                    {selectedZone.trend}
-                  </p>
-                  <p className="text-xs text-muted-foreground">vs. city baseline</p>
-                </div>
-              </div>
-
-              {/* Zone Metadata */}
-              <div className="p-4 space-y-3">
-                <h4 className="text-xs font-medium text-foreground flex items-center gap-2">
-                  <Info className="h-3 w-3" />
-                  Zone Details
-                </h4>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-3 w-3 text-muted-foreground" />
-                    <span className="text-muted-foreground">Population:</span>
-                    <span className="text-foreground font-medium">{selectedZone.popDensity?.toLocaleString() || "N/A"}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Eye className="h-3 w-3 text-muted-foreground" />
-                    <span className="text-muted-foreground">CCTV:</span>
-                    <span className="text-foreground font-medium">{((selectedZone.cctvDensity || 0) * 100).toFixed(0)}%</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Zap className="h-3 w-3 text-muted-foreground" />
-                    <span className="text-muted-foreground">Lighting:</span>
-                    <span className="text-foreground font-medium">{((selectedZone.lighting || 0) * 100).toFixed(0)}%</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Shield className="h-3 w-3 text-muted-foreground" />
-                    <span className="text-muted-foreground">Police:</span>
-                    <span className="text-foreground font-medium">{((selectedZone.policeScore || 0) * 100).toFixed(0)}%</span>
-                  </div>
-                </div>
-                
-                <div className="pt-2 border-t border-border">
-                  <p className="text-xs text-muted-foreground">
-                    Top crime: <span className="text-foreground font-medium">{selectedZone.topCrime}</span>
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Patrol frequency: <span className="text-foreground font-medium">{selectedZone.patrolFreq || 0}x daily</span>
-                  </p>
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div className="px-4 pb-4 flex gap-2">
-                <Button variant="outline" size="sm" className="flex-1 bg-transparent" asChild>
-                  <Link href="/admin/patrols">AI forecast</Link>
-                </Button>
-                <Button size="sm" className="flex-1" onClick={() => deployPatrol(selectedZone)} disabled={deploying}>
-                  {deploying ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Shield className="h-3 w-3 mr-1" />}
-                  Deploy Patrol
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Map Legend */}
-        <div className="absolute bottom-6 left-3 z-[500] hidden rounded-xl border border-border bg-card/95 p-4 backdrop-blur sm:left-6 sm:block">
-          <p className="text-xs font-medium text-foreground mb-3">Risk Level</p>
-          <div className="flex items-center gap-4 text-xs">
-            <div className="flex items-center gap-2">
-              <div className="h-3 w-3 rounded-full bg-emerald-400" />
-              <span className="text-muted-foreground">Low (&lt;40%)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="h-3 w-3 rounded-full bg-amber-400" />
-              <span className="text-muted-foreground">Medium (40-70%)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="h-3 w-3 rounded-full bg-red-400" />
-              <span className="text-muted-foreground">High (&gt;70%)</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Time-Based Risk Card */}
-        <div className="absolute bottom-6 right-6 bg-card/95 backdrop-blur border border-border rounded-xl p-4 w-56 z-20">
-          <p className="text-xs font-medium text-foreground mb-3 flex items-center gap-2">
-            <Clock className="h-3 w-3 text-primary" />
-            Time-Based Risk
-          </p>
-          <div className="space-y-2">
-            {timeBasedRisk.map((slot) => (
-              <div key={slot.time} className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  {slot.time.includes("12 AM") || slot.time.includes("6 PM") ? (
-                    <Moon className="h-3 w-3 text-muted-foreground" />
-                  ) : (
-                    <Sun className="h-3 w-3 text-muted-foreground" />
-                  )}
-                  <span className="text-muted-foreground">{slot.time}</span>
-                </div>
-                <span className={`font-medium px-2 py-0.5 rounded-full text-[10px] ${
-                  slot.color === "destructive" ? "bg-red-500/20 text-red-600 dark:text-red-400" :
-                  slot.color === "warning" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
-                  "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
-                }`}>
-                  {slot.risk}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* AI Prediction Badge */}
-        <div className="absolute top-14 right-6 bg-primary/10 border border-primary/20 rounded-xl p-4 max-w-xs z-20">
-          <div className="flex items-start gap-3">
-            <div className="h-8 w-8 rounded-lg bg-primary/20 flex items-center justify-center flex-shrink-0">
-              <TrendingUp className="h-4 w-4 text-primary" />
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+export default function HotspotsPage() {
+  return (
+    <Suspense fallback={<ListSkeleton rows={6} />}>
+      <HotspotsInner />
+    </Suspense>
   )
 }

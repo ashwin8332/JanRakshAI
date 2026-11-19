@@ -1,76 +1,40 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { 
-  Car, 
-  Plus, 
-  MapPin, 
-  Users, 
-  Send, 
-  MoreHorizontal,
-  Route,
-  ChevronUp,
-  ChevronDown,
-  Clock,
-  RefreshCw,
-  Brain,
-  Sparkles,
-  Calendar,
-  AlertTriangle,
-  TrendingUp,
-  Shield,
-  Zap,
-  Target,
-  BarChart3,
-  CheckCircle2,
-  XCircle,
-  ChevronRight,
-  Play,
-  Eye,
-  CloudRain, CloudLightning, CloudFog, Cloud, ThermometerSun, Sun,
-  Download,
-} from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
-import { Progress } from "@/components/ui/progress"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-import { patrolsAPI, zonesAPI, officersAPI, predictionsAPI, alertsAPI, errorMessage } from "@/lib/api"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
+import { Bot, Car, Download, Megaphone, Plus, RefreshCw, Sparkles, Users } from "lucide-react"
+import { VStack, HStack } from "@astryxdesign/core/Stack"
+import { Grid } from "@astryxdesign/core/Grid"
+import { Card } from "@astryxdesign/core/Card"
+import { Heading, Text } from "@astryxdesign/core/Text"
+import { Button } from "@astryxdesign/core/Button"
+import { Icon } from "@astryxdesign/core/Icon"
+import { TabList, Tab } from "@astryxdesign/core/TabList"
+import { Table, proportional, pixel, type TableColumn } from "@astryxdesign/core/Table"
+import { DateInput } from "@astryxdesign/core/DateInput"
+import { TimeInput } from "@astryxdesign/core/TimeInput"
+import { Selector } from "@astryxdesign/core/Selector"
+import { MultiSelector } from "@astryxdesign/core/MultiSelector"
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl"
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog"
+import { AlertDialog } from "@astryxdesign/core/AlertDialog"
+import { Collapsible } from "@astryxdesign/core/Collapsible"
+import { List, ListItem } from "@astryxdesign/core/List"
+import { ProgressBar } from "@astryxdesign/core/ProgressBar"
+import { MoreMenu } from "@astryxdesign/core/MoreMenu"
+import { Banner } from "@astryxdesign/core/Banner"
+import { Token } from "@astryxdesign/core/Token"
+import CityMap, { type LatLng } from "@/components/city-map"
 import PatrolDetailsDialog, { type PatrolDialogSection } from "@/components/patrol-details-dialog"
-import type { Patrol, Zone, PoliceOfficer } from "@/app/api/index"
-import { toast } from "sonner"
+import { BasisNote, CardsSkeleton, EmptyState, ErrorState, LevelToken, ListSkeleton, Page, PageSection, StatCard, StatusToken, type Driver } from "@/components/page-states"
+import { alertsAPI, errorMessage, officersAPI, patrolsAPI, predictionsAPI, zonesAPI } from "@/lib/api"
+import { formatDateTime, percent, titleCase } from "@/lib/format"
+import { toast } from "@/lib/notify"
+import type { Patrol, PoliceOfficer, Zone } from "@/app/api/index"
+import type { LikelyCrime, Outlook } from "@/types/ai"
+import type { ISODateString } from "@astryxdesign/core/Calendar"
+import type { ISOTimeString } from "@astryxdesign/core/TimeInput"
 
-// Types for predictions
-interface TimeSlotPrediction {
+interface SlotPrediction {
   slot_start: string
   slot_end: string
   slot_label: string
@@ -80,109 +44,143 @@ interface TimeSlotPrediction {
   predicted_category: string
   confidence: number
   risk_level: string
-  base_risk: number
+  combined_risk: number
   patrol_priority: number
+  top_driver: string
+  drivers: Driver[]
+  likely_crimes: LikelyCrime[]
 }
 
-interface PatrolRecommendation {
+interface Recommendation {
   patrol_id: number
   name: string
-  assigned_zones: Array<{
-    zone_id: string
-    zone_name: string
-    risk_level: string
-    predicted_crime: string
-    confidence: number
-    center: [number, number]
-  }>
+  assigned_zones: { zone_id: string; zone_name: string; risk_level: string; combined_risk: number; why: string }[]
   time_slot: string
   start_time: string
   end_time: string
   predicted_crimes: string[]
   total_risk_score: number
   recommended_officers: number
-  checkpoints: Array<{
-    id: number
-    name: string
-    lat: number
-    lng: number
-    zone: string
-  }>
+  checkpoints: { id: number; name: string; detail?: string; lat: number; lng: number; incidents?: number }[]
   route_coords: number[][]
+  route_km: number
+  reasons: string[]
 }
 
-interface DayPredictions {
+interface DayPlan {
   date: string
   is_holiday: boolean
   holiday_name: string | null
   weather: string
   total_predictions: number
   high_risk_count: number
-  time_slots: Array<{
-    slot_start: string
-    slot_end: string
-    slot_label: string
-    hour: number
-    predictions: TimeSlotPrediction[]
-    high_risk_zones: TimeSlotPrediction[]
-  }>
-  patrol_recommendations: PatrolRecommendation[]
-  model_info: {
-    model_type: string
-    version: string
-    last_trained: string
-  }
+  time_slots: { slot_start: string; slot_end: string; slot_label: string; hour: number; predictions: SlotPrediction[] }[]
+  patrol_recommendations: Recommendation[]
+  model_info: { model_type: string; version: string; last_trained: string }
 }
 
-export default function PatrolManagement() {
-  const [isAddPatrolOpen, setIsAddPatrolOpen] = useState(false)
-  const [selectedZone, setSelectedZone] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState("overview")
+type TabKey = "plan" | "patrols" | "coverage"
+type StatusFilter = "all" | "ACTIVE" | "PAUSED" | "COMPLETED"
 
-  // Data from API
+const todayLocal = (): ISODateString => {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` as ISODateString
+}
+
+const levelOf = (score: number) => (score >= 0.55 ? "Critical" : score >= 0.42 ? "High" : score >= 0.3 ? "Medium" : "Low")
+
+export default function PatrolManagement() {
+  const [tab, setTab] = useState<TabKey>("plan")
   const [patrols, setPatrols] = useState<Patrol[]>([])
   const [zones, setZones] = useState<Zone[]>([])
   const [officers, setOfficers] = useState<PoliceOfficer[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [date, setDate] = useState(todayLocal)
+  const [plan, setPlan] = useState<DayPlan | null>(null)
+  const [planLoading, setPlanLoading] = useState(false)
+  const [planError, setPlanError] = useState<string | null>(null)
+  const [generating, setGenerating] = useState<"plain" | "assign" | null>(null)
+  const [slotIndex, setSlotIndex] = useState(0)
+  const [outlook, setOutlook] = useState<Outlook | null>(null)
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  const [dialog, setDialog] = useState<{ patrol: Patrol; section: PatrolDialogSection } | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [confirmSend, setConfirmSend] = useState(false)
 
-  // AI Predictions
-  // Local (not UTC) date, so the default is "today" in India even before 05:30
-  const [selectedDate, setSelectedDate] = useState(() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-  })
-  const [dialogPatrol, setDialogPatrol] = useState<Patrol | null>(null)
-  const [dialogSection, setDialogSection] = useState<PatrolDialogSection>("details")
-  const [sendingPlan, setSendingPlan] = useState(false)
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [p, z, o, ol] = await Promise.all([patrolsAPI.getAll(), zonesAPI.getAll(), officersAPI.getAll(), predictionsAPI.getOutlook(4, 30)])
+      setPatrols(Array.isArray(p) ? p : [])
+      setZones(Array.isArray(z) ? z : [])
+      setOfficers(Array.isArray(o) ? o : [])
+      setOutlook(ol)
+    } catch (err) {
+      setError(errorMessage(err, "Could not load patrols."))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
-  const openPatrol = (patrol: Patrol, section: PatrolDialogSection) => {
-    setDialogSection(section)
-    setDialogPatrol(patrol)
+  const loadPlan = useCallback(async (d: string) => {
+    setPlanLoading(true)
+    setPlanError(null)
+    try {
+      const data: DayPlan = await predictionsAPI.getDayPredictions(d, 10)
+      setPlan(data)
+      const hour = new Date().getHours()
+      setSlotIndex(d === todayLocal() ? Math.min(11, Math.floor(hour / 2)) : 0)
+    } catch (err) {
+      setPlanError(errorMessage(err, "Could not load the AI plan."))
+    } finally {
+      setPlanLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+  useEffect(() => {
+    if (tab === "plan") loadPlan(date)
+  }, [tab, date, loadPlan])
+
+  const generate = async (autoAssign: boolean) => {
+    setGenerating(autoAssign ? "assign" : "plain")
+    try {
+      const res = await predictionsAPI.generatePatrols(date, plan?.patrol_recommendations.length || 10, autoAssign)
+      toast.success(res?.message ?? "AI patrols created")
+      await load()
+      setTab("patrols")
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not create the patrols."))
+    } finally {
+      setGenerating(null)
+    }
   }
 
-  const exportPlan = () => {
+  const exportCSV = () => {
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`
     const rows = [
-      ["Patrol", "Status", "Zone", "Lead officer", "Team", "Scheduled start", "Scheduled end", "Checkpoints done", "Checkpoints total"],
+      ["Patrol", "Status", "Zone", "Lead officer", "Team", "Scheduled start", "Scheduled end", "Checkpoints done", "Checkpoints total", "Reasons"],
       ...patrols.map((p) => [
-        p.patrolNumber, p.status, p.zone?.name ?? "", p.leadOfficer?.name ?? "",
-        p.officers.map((o) => o.name || o.email).join("; "), p.scheduledStart ?? "", p.scheduledEnd ?? "",
-        p.completedCheckpoints, p.totalCheckpoints,
+        p.patrolNumber, p.status, p.zone?.name ?? "", p.leadOfficer?.name ?? "", p.officers.map((o) => o.name || o.email).join("; "),
+        p.scheduledStart ?? "", p.scheduledEnd ?? "", p.completedCheckpoints, p.totalCheckpoints,
+        ((p.routeData as { reasons?: string[] } | null)?.reasons ?? []).join(" | "),
       ]),
     ]
-    const csv = rows.map((r) => r.map(esc).join(",")).join("\r\n")
+    const url = URL.createObjectURL(new Blob(["﻿" + rows.map((r) => r.map(esc).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }))
     const a = document.createElement("a")
-    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }))
-    a.download = `patrol-plan-${selectedDate}.csv`
+    a.href = url
+    a.download = `patrol-plan-${date}.csv`
     a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+    setTimeout(() => URL.revokeObjectURL(url), 5000)
   }
 
   const sendPlan = async () => {
     const active = patrols.filter((p) => p.status === "ACTIVE").length
-    if (!confirm(`Notify all patrol units that the plan has been updated (${active} active patrols)?`)) return
-    setSendingPlan(true)
     try {
       await alertsAPI.create({
         type: "PATROL",
@@ -192,1024 +190,441 @@ export default function PatrolManagement() {
       toast.success("Plan sent to all patrol units")
     } catch (err) {
       toast.error(errorMessage(err))
-    } finally {
-      setSendingPlan(false)
-    }
-  }
-  const [predictions, setPredictions] = useState<DayPredictions | null>(null)
-  const [predictionsLoading, setPredictionsLoading] = useState(false)
-  const [generatingPatrols, setGeneratingPatrols] = useState(false)
-  const [selectedTimeSlot, setSelectedTimeSlot] = useState<number>(0)
-
-  // Form state for creating patrol
-  const [formData, setFormData] = useState({
-    zoneId: "",
-    officerIds: [] as string[],
-    scheduledStart: "",
-  })
-
-  const fetchData = async () => {
-    try {
-      setLoading(true)
-      setError(null)
-      const [patrolsData, zonesData, officersData] = await Promise.all([
-        patrolsAPI.getAll(),
-        zonesAPI.getAll(),
-        officersAPI.getAll()
-      ])
-      setPatrols(Array.isArray(patrolsData) ? patrolsData : [])
-      setZones(Array.isArray(zonesData) ? zonesData : [])
-      setOfficers(Array.isArray(officersData) ? officersData : [])
-    } catch (err) {
-      toast.error(errorMessage(err, "Could not load patrols."))
-      setError("Failed to load data")
-    } finally {
-      setLoading(false)
     }
   }
 
-  const fetchPredictions = async () => {
-    try {
-      setPredictionsLoading(true)
-      const data = await predictionsAPI.getDayPredictions(selectedDate, 10)
-      setPredictions(data)
-    } catch (err) {
-      toast.error(errorMessage(err, "Could not load AI predictions."))
-    } finally {
-      setPredictionsLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    fetchData()
-  }, [])
-
-  useEffect(() => {
-    if (activeTab === "ai-predictions" && selectedDate) {
-      fetchPredictions()
-    }
-  }, [activeTab, selectedDate])
-
-  const handleCreatePatrol = async (e: React.FormEvent) => {
-    e.preventDefault()
-    try {
-      await patrolsAPI.create({
-        zoneId: formData.zoneId || undefined,
-        officerIds: formData.officerIds,
-        // datetime-local value as-is: schedules are stored as local wall-clock time
-        scheduledStart: formData.scheduledStart || undefined,
-      })
-      setIsAddPatrolOpen(false)
-      setFormData({ zoneId: "", officerIds: [], scheduledStart: "" })
-      toast.success("Patrol created")
-      fetchData()
-    } catch (err) {
-      toast.error(errorMessage(err, "Could not create the patrol."))
-    }
-  }
-
-  const handleGenerateAIPatrols = async (autoAssign: boolean = false) => {
-    try {
-      setGeneratingPatrols(true)
-      const res = await predictionsAPI.generatePatrols(selectedDate, 10, autoAssign)
-      toast.success(res?.message ?? "AI patrols generated")
-      await fetchData()
-      await fetchPredictions()
-    } catch (err) {
-      toast.error(errorMessage(err, "Could not generate patrols."))
-    } finally {
-      setGeneratingPatrols(false)
-    }
-  }
-
-  const handleOfficerToggle = (officerId: string) => {
-    setFormData(prev => ({
-      ...prev,
-      officerIds: prev.officerIds.includes(officerId)
-        ? prev.officerIds.filter(id => id !== officerId)
-        : [...prev.officerIds, officerId]
-    }))
-  }
-
-  const getZoneRisk = (zone: Zone): "High" | "Medium" | "Low" => {
-    if (zone.riskBase >= 0.6) return "High"
-    if (zone.riskBase >= 0.4) return "Medium"
-    return "Low"
-  }
-
-  const getPatrolCountForZone = (zoneId: string) => {
-    return patrols.filter(p => p.zoneId === zoneId && p.status === "ACTIVE").length
-  }
-
-  const getOfficerAvailability = (officer: PoliceOfficer) => {
-    const isOnPatrol = patrols.some(
-      p => p.status === "ACTIVE" && p.officers.some(o => o.id === officer.id)
-    )
-    return !isOnPatrol && officer.status === "ACTIVE"
-  }
-
-  const getRiskColor = (risk: string) => {
-    switch (risk) {
-      case "Critical": return "bg-red-500/20 text-red-600 dark:text-red-400 border-red-500/30"
-      case "High": return "bg-orange-500/20 text-orange-600 dark:text-orange-400 border-orange-500/30"
-      case "Medium": return "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 border-yellow-500/30"
-      case "Low": return "bg-green-500/20 text-green-600 dark:text-green-400 border-green-500/30"
-      default: return "bg-muted text-muted-foreground"
-    }
-  }
-
-  const getWeatherIcon = (weather: string) => {
-    const cls = "h-6 w-6"
-    switch (weather) {
-      case "rain": return <CloudRain className={`${cls} text-sky-500`} aria-label="Rain" />
-      case "storm": return <CloudLightning className={`${cls} text-violet-500`} aria-label="Storm" />
-      case "fog": return <CloudFog className={`${cls} text-slate-400`} aria-label="Fog" />
-      case "cloudy": return <Cloud className={`${cls} text-slate-400`} aria-label="Cloudy" />
-      case "heatwave": return <ThermometerSun className={`${cls} text-orange-500`} aria-label="Heatwave" />
-      default: return <Sun className={`${cls} text-amber-500`} aria-label="Clear" />
-    }
-  }
-
-  const activePatrolsCount = patrols.filter(p => p.status === "ACTIVE").length
-
-  if (loading) {
-    return (
-      <div className="p-4 lg:p-6 flex items-center justify-center min-h-[400px]">
-        <RefreshCw className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
+  const activeCount = patrols.filter((p) => p.status === "ACTIVE").length
+  const onDuty = new Set(patrols.filter((p) => p.status === "ACTIVE").flatMap((p) => p.officers.map((o) => o.id)))
+  const availableOfficers = officers.filter((o) => o.status === "ACTIVE" && !onDuty.has(o.id)).length
+  const shownPatrols = statusFilter === "all" ? patrols : patrols.filter((p) => p.status === statusFilter)
 
   return (
-    <div className="p-4 lg:p-6 space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Shield className="h-7 w-7 text-primary" />
-            Patrol Management
-          </h1>
-          <p className="text-muted-foreground">AI-powered resource allocation and patrol deployment</p>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <Button variant="outline" className="gap-2 bg-transparent" onClick={fetchData}>
-            <RefreshCw className="h-4 w-4" />
-            Refresh
-          </Button>
-          <Button variant="outline" className="gap-2 bg-transparent" onClick={exportPlan} disabled={patrols.length === 0}>
-            <Download className="h-4 w-4" />
-            Export CSV
-          </Button>
-          <Button variant="outline" className="gap-2 bg-transparent" onClick={sendPlan} disabled={sendingPlan || patrols.length === 0}>
-            {sendingPlan ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            Send Plan
-          </Button>
-          <Dialog open={isAddPatrolOpen} onOpenChange={setIsAddPatrolOpen}>
-            <DialogTrigger asChild>
-              <Button className="gap-2">
-                <Plus className="h-4 w-4" />
-                Add Patrol
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create New Patrol</DialogTitle>
-                <DialogDescription>
-                  Assign officers and zone for a new patrol unit
-                </DialogDescription>
-              </DialogHeader>
-              <form onSubmit={handleCreatePatrol} className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <Label>Assigned Zone</Label>
-                  <Select 
-                    value={formData.zoneId} 
-                    onValueChange={(value) => setFormData(prev => ({ ...prev, zoneId: value }))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select zone" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {zones.map(zone => (
-                        <SelectItem key={zone.id} value={zone.id}>
-                          {zone.name} ({getZoneRisk(zone)} Risk)
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Assign Officers</Label>
-                  <div className="space-y-2 max-h-[200px] overflow-y-auto">
-                    {officers.map(officer => {
-                      const isAvailable = getOfficerAvailability(officer)
-                      return (
-                        <label 
-                          key={officer.id} 
-                          className={`flex items-center gap-3 p-3 rounded-lg border border-border cursor-pointer hover:bg-muted/50 ${!isAvailable && "opacity-50"}`}
-                        >
-                          <input 
-                            type="checkbox" 
-                            disabled={!isAvailable}
-                            checked={formData.officerIds.includes(officer.id)}
-                            onChange={() => handleOfficerToggle(officer.id)}
-                            className="rounded" 
-                          />
-                          <div className="flex-1">
-                            <p className="text-sm font-medium text-foreground">{officer.name || officer.email}</p>
-                            <p className="text-xs text-muted-foreground">{officer.rank || "Officer"}</p>
-                          </div>
-                          {isAvailable ? (
-                            <span className="text-xs text-success">Available</span>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">On Duty</span>
-                          )}
-                        </label>
-                      )
-                    })}
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label>Start Time</Label>
-                  <Input 
-                    type="datetime-local" 
-                    value={formData.scheduledStart}
-                    onChange={(e) => setFormData(prev => ({ ...prev, scheduledStart: e.target.value }))}
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" onClick={() => setIsAddPatrolOpen(false)}>
-                    Cancel
-                  </Button>
-                  <Button type="submit">Create Patrol</Button>
-                </div>
-              </form>
-            </DialogContent>
-          </Dialog>
-        </div>
-      </div>
-
-      {error && (
-        <div className="p-4 bg-destructive/10 border border-destructive rounded-lg text-destructive text-sm">
-          {error}
-        </div>
+    <Page
+      title="Patrols"
+      description="Plan the day from the AI forecast, assign officers and keep every high-risk zone covered."
+      actions={
+        <>
+          <Button label="Export CSV" variant="secondary" size="sm" icon={<Icon icon={Download} size="sm" />} onClick={exportCSV} isDisabled={!patrols.length} />
+          <Button label="Notify units" variant="secondary" size="sm" icon={<Icon icon={Megaphone} size="sm" />} onClick={() => setConfirmSend(true)} />
+          <Button label="New patrol" size="sm" variant="primary" icon={<Icon icon={Plus} size="sm" />} onClick={() => setCreating(true)} />
+        </>
+      }
+    >
+      {error && !patrols.length ? (
+        <ErrorState message={error} onRetry={load} />
+      ) : loading && !patrols.length ? (
+        <CardsSkeleton count={4} />
+      ) : (
+        <Grid columns={{ minWidth: 150, repeat: "fit" }} gap={4}>
+          <StatCard label="Active patrols" value={activeCount} hint={`${patrols.length} in total`} icon={Car} tone="blue" />
+          <StatCard label="Officers on duty" value={onDuty.size} hint={`${availableOfficers} available`} icon={Users} />
+          <StatCard
+            label="Coverage gaps"
+            value={outlook?.coverageGaps.length ?? 0}
+            hint={outlook?.coverageGaps.length ? outlook.coverageGaps.join(", ") : "All high-risk zones covered"}
+            icon={Bot}
+            tone={outlook?.coverageGaps.length ? "orange" : "green"}
+          />
+          <StatCard label="Zones" value={zones.length} hint="Monitored by the model" icon={Sparkles} />
+        </Grid>
       )}
 
-      {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="grid w-full max-w-md grid-cols-3">
-          <TabsTrigger value="overview" className="gap-2">
-            <BarChart3 className="h-4 w-4" />
-            Overview
-          </TabsTrigger>
-          <TabsTrigger value="ai-predictions" className="gap-2">
-            <Brain className="h-4 w-4" />
-            AI Predictions
-          </TabsTrigger>
-          <TabsTrigger value="patrols" className="gap-2">
-            <Car className="h-4 w-4" />
-            Patrols
-          </TabsTrigger>
-        </TabsList>
+      <TabList value={tab} onChange={(v) => setTab(v as TabKey)} hasDivider>
+        <Tab value="plan" label="Plan the day" />
+        <Tab value="patrols" label={`Patrols (${patrols.length})`} />
+        <Tab value="coverage" label="Coverage" />
+      </TabList>
 
-        {/* Overview Tab */}
-        <TabsContent value="overview" className="space-y-6">
-          {/* Stats Cards */}
-          <div className="grid gap-4 md:grid-cols-4">
-            <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Active Patrols</p>
-                    <p className="text-3xl font-bold text-primary">{activePatrolsCount}</p>
-                  </div>
-                  <Car className="h-10 w-10 text-primary/50" />
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="bg-gradient-to-br from-green-500/10 to-green-500/5 border-green-500/20">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Zones Covered</p>
-                    <p className="text-3xl font-bold text-green-500">
-                      {zones.filter(z => getPatrolCountForZone(z.id) > 0).length}/{zones.length}
-                    </p>
-                  </div>
-                  <MapPin className="h-10 w-10 text-green-500/50" />
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="bg-gradient-to-br from-orange-500/10 to-orange-500/5 border-orange-500/20">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">High Risk Zones</p>
-                    <p className="text-3xl font-bold text-orange-500">
-                      {zones.filter(z => z.riskBase >= 0.6).length}
-                    </p>
-                  </div>
-                  <AlertTriangle className="h-10 w-10 text-orange-500/50" />
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="bg-gradient-to-br from-blue-500/10 to-blue-500/5 border-blue-500/20">
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Officers On Duty</p>
-                    <p className="text-3xl font-bold text-blue-500">
-                      {officers.filter(o => !getOfficerAvailability(o)).length}
-                    </p>
-                  </div>
-                  <Users className="h-10 w-10 text-blue-500/50" />
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+      {tab === "plan" && (
+        <VStack gap={6}>
+          <HStack gap={4} vAlign="end" wrap="wrap" hAlign="between">
+            <HStack gap={4} vAlign="end" wrap="wrap">
+              <DateInput label="Plan for" value={date} onChange={(v) => v && setDate(v)} />
+              {plan && (
+                <VStack gap={0.5}>
+                  <Text type="supporting">
+                    {plan.is_holiday ? `${plan.holiday_name} (public holiday). ` : ""}
+                    {plan.weather === "rain" ? "Monsoon season: rain expected. " : ""}
+                    {plan.high_risk_count} zone-windows forecast High or Critical.
+                  </Text>
+                  <Text type="supporting">Model: {plan.model_info.model_type}</Text>
+                </VStack>
+              )}
+            </HStack>
+            <HStack gap={2}>
+              <Button label="Refresh plan" variant="secondary" icon={<Icon icon={RefreshCw} size="sm" />} isLoading={planLoading} onClick={() => loadPlan(date)} />
+              <Button label="Create patrols" variant="secondary" isLoading={generating === "plain"} isDisabled={!plan || !!generating} onClick={() => generate(false)} />
+              <Button label="Create and assign officers" variant="primary" isLoading={generating === "assign"} isDisabled={!plan || !!generating} onClick={() => generate(true)} />
+            </HStack>
+          </HStack>
 
-          {/* Main Grid */}
-          <div className="grid gap-6 lg:grid-cols-3">
-            {/* Map with Zones */}
-            <div className="lg:col-span-2 space-y-4">
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between pb-3">
-                  <CardTitle className="text-lg">Zone Map</CardTitle>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-muted-foreground">Active Patrols:</span>
-                    <span className="text-sm font-semibold text-foreground">{activePatrolsCount}/{patrols.length}</span>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="relative h-[400px] rounded-lg bg-muted overflow-hidden">
-                    {/* Zone visualization */}
-                    <div className="absolute inset-4 grid grid-cols-3 grid-rows-2 gap-2">
-                      {zones.slice(0, 6).map((zone) => {
-                        const risk = getZoneRisk(zone)
-                        const patrolCount = getPatrolCountForZone(zone.id)
-                        return (
-                          <button
-                            key={zone.id}
-                            onClick={() => setSelectedZone(zone.id)}
-                            className={`rounded-lg border-2 p-3 text-left transition-all ${
-                              selectedZone === zone.id ? "border-primary bg-primary/10" :
-                              risk === "High" ? "border-destructive/50 bg-destructive/10 hover:bg-destructive/20" :
-                              risk === "Medium" ? "border-warning/50 bg-warning/10 hover:bg-warning/20" :
-                              "border-success/50 bg-success/10 hover:bg-success/20"
-                            }`}
-                          >
-                            <p className="text-xs font-medium text-foreground truncate">{zone.name}</p>
-                            <div className="mt-2 flex items-center gap-1">
-                              <Car className="h-3 w-3 text-muted-foreground" />
-                              <span className="text-xs text-muted-foreground">{patrolCount}/{zone.patrolFreq}</span>
-                            </div>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Right Panel */}
-            <div className="space-y-4">
-              {/* Zone Details */}
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">Zone Coverage</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {zones.slice(0, 5).map((zone) => {
-                    const risk = getZoneRisk(zone)
-                    const patrolCount = getPatrolCountForZone(zone.id)
-                    return (
-                      <div 
-                        key={zone.id} 
-                        className={`p-3 rounded-lg border transition-colors cursor-pointer ${
-                          selectedZone === zone.id ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
-                        }`}
-                        onClick={() => setSelectedZone(zone.id)}
-                      >
-                        <div className="flex items-center justify-between mb-2">
-                          <p className="text-sm font-medium text-foreground truncate">{zone.name}</p>
-                          <span className={`text-xs px-2 py-0.5 rounded-full ${
-                            risk === "High" ? "bg-destructive/10 text-destructive" :
-                            risk === "Medium" ? "bg-warning/10 text-warning-foreground" :
-                            "bg-success/10 text-success"
-                          }`}>
-                            {risk}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          <span>Patrols: {patrolCount}/{zone.patrolFreq}</span>
-                          {patrolCount < zone.patrolFreq && (
-                            <span className="text-destructive">Understaffed</span>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </CardContent>
-              </Card>
-
-              {/* Quick Actions */}
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Zap className="h-4 w-4 text-yellow-500" />
-                    Quick Actions
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <Button 
-                    className="w-full gap-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700"
-                    onClick={() => setActiveTab("ai-predictions")}
-                  >
-                    <Brain className="h-4 w-4" />
-                    Generate AI Patrols
-                  </Button>
-                  <Button variant="outline" className="w-full gap-2" onClick={() => setIsAddPatrolOpen(true)}>
-                    <Plus className="h-4 w-4" />
-                    Manual Patrol
-                  </Button>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-        </TabsContent>
-
-        {/* AI Predictions Tab */}
-        <TabsContent value="ai-predictions" className="space-y-6">
-          {/* AI Header */}
-          <Card className="bg-gradient-to-r from-violet-600/10 via-indigo-600/10 to-purple-600/10 border-violet-500/20">
-            <CardContent className="p-6">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div className="p-3 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600">
-                    <Brain className="h-8 w-8 text-white" />
-                  </div>
-                  <div>
-                    <h2 className="text-xl font-bold flex items-center gap-2">
-                      AI Crime Prediction Engine
-                      <Sparkles className="h-5 w-5 text-yellow-500" />
-                    </h2>
-                    <p className="text-muted-foreground text-sm">
-                      ML-powered predictions using CatBoost/XGBoost ensemble models
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <Calendar className="h-4 w-4 text-muted-foreground" />
-                    <Input
-                      type="date"
-                      value={selectedDate}
-                      onChange={(e) => setSelectedDate(e.target.value)}
-                      className="w-auto"
-                    />
-                  </div>
-                  <Button 
-                    onClick={() => fetchPredictions()} 
-                    disabled={predictionsLoading}
-                    variant="outline"
-                    className="gap-2"
-                  >
-                    {predictionsLoading ? (
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-4 w-4" />
-                    )}
-                    Analyze
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {predictions && (
+          {planError ? (
+            <ErrorState message={planError} onRetry={() => loadPlan(date)} />
+          ) : !plan || planLoading ? (
+            <ListSkeleton rows={5} />
+          ) : (
             <>
-              {/* Prediction Stats */}
-              <div className="grid gap-4 md:grid-cols-5">
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`p-2 rounded-lg ${predictions.is_holiday ? "bg-green-500/20" : "bg-muted"}`}>
-                        <Calendar className={`h-5 w-5 ${predictions.is_holiday ? "text-green-500" : "text-muted-foreground"}`} />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Holiday</p>
-                        <p className="font-semibold text-sm">
-                          {predictions.is_holiday ? predictions.holiday_name : "Regular Day"}
-                        </p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-blue-500/20">
-                        <span className="flex h-8 w-8 items-center justify-center">{getWeatherIcon(predictions.weather)}</span>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Weather</p>
-                        <p className="font-semibold capitalize">{predictions.weather}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-purple-500/20">
-                        <Target className="h-5 w-5 text-purple-500" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Predictions</p>
-                        <p className="font-semibold">{predictions.total_predictions}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-red-500/20">
-                        <AlertTriangle className="h-5 w-5 text-red-500" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">High Risk</p>
-                        <p className="font-semibold">{predictions.high_risk_count}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-indigo-500/20">
-                        <Car className="h-5 w-5 text-indigo-500" />
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Patrols</p>
-                        <p className="font-semibold">{predictions.patrol_recommendations.length}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-
-              {/* Time Slots Visualization */}
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Clock className="h-5 w-5" />
-                    24-Hour Prediction Timeline
-                  </CardTitle>
-                  <CardDescription>
-                    Crime predictions for 2-hour time slots throughout the day
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    {/* Time Slot Selector */}
-                    <div className="flex gap-2 overflow-x-auto pb-2">
-                      {predictions.time_slots.map((slot, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => setSelectedTimeSlot(idx)}
-                          className={`flex-shrink-0 px-3 py-2 rounded-lg border transition-all ${
-                            selectedTimeSlot === idx
-                              ? "border-primary bg-primary/10 text-primary"
-                              : "border-border hover:border-primary/50"
-                          }`}
+              <PageSection
+                title="Recommended patrols"
+                description="One patrol per two-hour window, ordered by risk. Each one says why it was chosen and puts stops on past incident clusters."
+              >
+                {plan.patrol_recommendations.length === 0 ? (
+                  <EmptyState icon={Car} title="No recommendations" description="The model found no windows that need extra patrols." />
+                ) : (
+                  <VStack gap={3}>
+                    {plan.patrol_recommendations.map((r, i) => (
+                      <Card key={r.patrol_id} padding={0}>
+                        <Collapsible
+                          defaultIsOpen={i === 0}
+                          trigger={
+                            <HStack gap={3} vAlign="center" wrap="wrap" padding={4}>
+                              <VStack gap={0.5}>
+                                <Text type="label">{r.name}</Text>
+                                <Text type="supporting">
+                                  {r.start_time.slice(11, 16)} to {r.end_time.slice(11, 16)} · {r.assigned_zones.map((z) => z.zone_name).join(", ")}
+                                </Text>
+                              </VStack>
+                              <LevelToken level={levelOf(r.total_risk_score)} suffix={percent(r.total_risk_score)} />
+                              <Token label={`${r.recommended_officers} officer${r.recommended_officers > 1 ? "s" : ""}`} size="sm" />
+                              <Token label={`${r.checkpoints.length} stops, ${r.route_km} km`} size="sm" />
+                            </HStack>
+                          }
                         >
-                          <p className="text-xs font-medium">{slot.slot_label}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {slot.slot_start} - {slot.slot_end}
-                          </p>
-                          {slot.high_risk_zones.length > 0 && (
-                            <Badge variant="destructive" className="mt-1 text-[10px] px-1.5 py-0">
-                              {slot.high_risk_zones.length} High Risk
-                            </Badge>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Selected Slot Details */}
-                    {predictions.time_slots[selectedTimeSlot] && (
-                      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {predictions.time_slots[selectedTimeSlot].predictions.map((pred, idx) => (
-                          <div
-                            key={idx}
-                            className={`p-4 rounded-lg border ${getRiskColor(pred.risk_level)}`}
-                          >
-                            <div className="flex items-start justify-between mb-2">
-                              <div>
-                                <p className="font-medium text-sm">{pred.zone_name}</p>
-                                <p className="text-xs opacity-80">{pred.zone_type}</p>
-                              </div>
-                              <Badge variant="outline" className={getRiskColor(pred.risk_level)}>
-                                {pred.risk_level}
-                              </Badge>
-                            </div>
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between text-xs">
-                                <span>Predicted Crime:</span>
-                                <span className="font-medium">{pred.predicted_category}</span>
-                              </div>
-                              <div className="flex items-center justify-between text-xs">
-                                <span>Confidence:</span>
-                                <span className="font-medium">{(pred.confidence * 100).toFixed(1)}%</span>
-                              </div>
-                              <Progress value={pred.confidence * 100} className="h-1.5" />
-                              <div className="flex items-center justify-between text-xs">
-                                <span>Patrol Priority:</span>
-                                <span className="font-medium">{(pred.patrol_priority * 100).toFixed(0)}</span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Patrol Recommendations */}
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between">
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <Sparkles className="h-5 w-5 text-yellow-500" />
-                      AI-Generated Patrol Recommendations
-                    </CardTitle>
-                    <CardDescription>
-                      Top {predictions.patrol_recommendations.length} optimal patrol routes based on predictions
-                    </CardDescription>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      onClick={() => handleGenerateAIPatrols(false)}
-                      disabled={generatingPatrols}
-                      className="gap-2 bg-gradient-to-r from-violet-600 to-indigo-600"
-                    >
-                      {generatingPatrols ? (
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Play className="h-4 w-4" />
-                      )}
-                      Deploy Patrols
-                    </Button>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            onClick={() => handleGenerateAIPatrols(true)}
-                            disabled={generatingPatrols}
-                            variant="outline"
-                            className="gap-2"
-                          >
-                            <Users className="h-4 w-4" />
-                            Auto-Assign
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Deploy patrols with automatic officer assignment</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {predictions.patrol_recommendations.map((patrol) => (
-                      <Card key={patrol.patrol_id} className="bg-muted/30">
-                        <CardContent className="p-4">
-                          <div className="flex items-start justify-between mb-3">
-                            <div>
-                              <h4 className="font-semibold flex items-center gap-2">
-                                <Car className="h-4 w-4 text-primary" />
-                                {patrol.name}
-                              </h4>
-                              <p className="text-xs text-muted-foreground">{patrol.time_slot}</p>
-                            </div>
-                            <Badge 
-                              variant={patrol.total_risk_score > 0.6 ? "destructive" : patrol.total_risk_score > 0.4 ? "default" : "secondary"}
-                            >
-                              Risk: {(patrol.total_risk_score * 100).toFixed(0)}%
-                            </Badge>
-                          </div>
-                          
-                          <div className="space-y-3">
-                            {/* Assigned Zones */}
-                            <div>
-                              <p className="text-xs text-muted-foreground mb-1">Assigned Zones:</p>
-                              <div className="flex flex-wrap gap-1">
-                                {patrol.assigned_zones.map((zone, idx) => (
-                                  <Badge key={idx} variant="outline" className="text-xs">
-                                    {zone.zone_name}
-                                  </Badge>
-                                ))}
-                              </div>
-                            </div>
-                            
-                            {/* Predicted Crimes */}
-                            <div>
-                              <p className="text-xs text-muted-foreground mb-1">Expected Crimes:</p>
-                              <div className="flex flex-wrap gap-1">
-                                {patrol.predicted_crimes.map((crime, idx) => (
-                                  <Badge key={idx} variant="secondary" className="text-xs">
-                                    {crime}
-                                  </Badge>
-                                ))}
-                              </div>
-                            </div>
-                            
-                            {/* Stats */}
-                            <div className="flex items-center justify-between text-xs border-t pt-2 mt-2">
-                              <div className="flex items-center gap-1">
-                                <MapPin className="h-3 w-3 text-muted-foreground" />
-                                <span>{patrol.checkpoints.length} checkpoints</span>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <Users className="h-3 w-3 text-muted-foreground" />
-                                <span>{patrol.recommended_officers} officers needed</span>
-                              </div>
-                            </div>
-                          </div>
-                        </CardContent>
+                          <Grid columns={{ minWidth: 320, repeat: "fit" }} gap={6} className="p-4 pt-0">
+                            <VStack gap={3}>
+                              <Heading level={4}>Why</Heading>
+                              <List listStyle="disc" density="compact" edge="flush">
+                                {r.reasons.map((reason, k) => <ListItem key={k} label={<Text type="body">{reason}</Text>} />)}
+                              </List>
+                              {r.predicted_crimes.length > 0 && (
+                                <HStack gap={1.5} wrap="wrap" vAlign="center">
+                                  <Text type="supporting">Watch for:</Text>
+                                  {r.predicted_crimes.map((c) => <Token key={c} label={c} size="sm" color="gray" />)}
+                                </HStack>
+                              )}
+                            </VStack>
+                            <VStack gap={3}>
+                              <CityMap
+                                className="h-56"
+                                markers={r.checkpoints.map((c, k) => ({
+                                  id: `s-${k}`,
+                                  position: [c.lat, c.lng] as LatLng,
+                                  color: "#2563eb",
+                                  radius: 10,
+                                  label: String(k + 1),
+                                  tooltip: `Stop ${k + 1}: ${c.name}`,
+                                  popup: { title: `${k + 1}. ${c.name}`, subtitle: c.detail },
+                                }))}
+                                legend={{ title: "Map key", items: [{ color: "#2563eb", label: "Stop, in walking order", shape: "number" }, { color: "#3b82f6", label: "Route", shape: "line" }], note: "Stops sit on past incident clusters." }}
+                                polylines={r.route_coords.length > 1 ? [{ id: "route", points: r.route_coords as LatLng[], color: "#3b82f6" }] : []}
+                                fitToData
+                                ariaLabel={`Route for ${r.name}`}
+                              />
+                              <List listStyle="decimal" density="compact" edge="flush">
+                                {r.checkpoints.map((c) => <ListItem key={c.id} label={c.name} description={c.detail} />)}
+                              </List>
+                            </VStack>
+                          </Grid>
+                        </Collapsible>
                       </Card>
                     ))}
-                  </div>
-                </CardContent>
-              </Card>
+                  </VStack>
+                )}
+              </PageSection>
 
-              {/* Model Info */}
-              <Card>
-                <CardContent className="p-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 rounded-lg bg-muted">
-                        <Brain className="h-5 w-5 text-muted-foreground" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-medium">Model: {predictions.model_info.model_type}</p>
-                        <p className="text-xs text-muted-foreground">
-                          Version {predictions.model_info.version} • Last trained: {predictions.model_info.last_trained}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge variant="outline" className="gap-1">
-                      <CheckCircle2 className="h-3 w-3 text-green-500" />
-                      Active
-                    </Badge>
-                  </div>
-                </CardContent>
-              </Card>
+              <PageSection title="Risk by time window" description="Top zones for the selected two-hour window, ranked by patrol priority.">
+                <Selector
+                  label="Time window"
+                  value={String(slotIndex)}
+                  onChange={(v) => setSlotIndex(Number(v))}
+                  options={plan.time_slots.map((s, i) => ({ value: String(i), label: `${s.slot_start} to ${s.slot_end} (${s.slot_label})` }))}
+                  width={320}
+                />
+                <SlotTable rows={plan.time_slots[slotIndex]?.predictions ?? []} />
+              </PageSection>
             </>
           )}
+        </VStack>
+      )}
 
-          {!predictions && !predictionsLoading && (
-            <Card className="border-dashed">
-              <CardContent className="p-12 text-center">
-                <Brain className="h-16 w-16 mx-auto text-muted-foreground/50 mb-4" />
-                <h3 className="text-lg font-semibold mb-2">No Predictions Loaded</h3>
-                <p className="text-muted-foreground mb-4">
-                  Select a date and click &quot;Analyze&quot; to generate AI crime predictions
-                </p>
-                <Button onClick={fetchPredictions} className="gap-2">
-                  <Sparkles className="h-4 w-4" />
-                  Generate Predictions
-                </Button>
-              </CardContent>
+      {tab === "patrols" && (
+        <VStack gap={4}>
+          <SegmentedControl label="Filter by status" value={statusFilter} onChange={(v) => setStatusFilter(v as StatusFilter)} size="sm">
+            <SegmentedControlItem value="all" label="All" />
+            <SegmentedControlItem value="ACTIVE" label="Active" />
+            <SegmentedControlItem value="PAUSED" label="Paused" />
+            <SegmentedControlItem value="COMPLETED" label="Completed" />
+          </SegmentedControl>
+          {shownPatrols.length === 0 ? (
+            <EmptyState icon={Car} title="No patrols here" description="Create one, or generate the day's plan from the AI forecast." />
+          ) : (
+            <Card padding={0}>
+              <PatrolTable patrols={shownPatrols} onOpen={(patrol, section) => setDialog({ patrol, section })} />
             </Card>
           )}
+        </VStack>
+      )}
 
-          {predictionsLoading && (
-            <Card>
-              <CardContent className="p-12 text-center">
-                <RefreshCw className="h-12 w-12 mx-auto text-primary animate-spin mb-4" />
-                <h3 className="text-lg font-semibold mb-2">Analyzing Crime Patterns...</h3>
-                <p className="text-muted-foreground">
-                  Running ML models on zone data for {selectedDate}
-                </p>
-              </CardContent>
-            </Card>
+      {tab === "coverage" && (
+        <VStack gap={4}>
+          {outlook?.coverageGaps.length ? (
+            <Banner status="warning" title={`No active patrol in ${outlook.coverageGaps.join(", ")}`} description="Forecast High or Critical in the next four hours." collapsible={false} />
+          ) : (
+            <Banner status="success" title="Every zone forecast High or Critical has an active patrol." collapsible={false} />
           )}
-        </TabsContent>
-
-        {/* Patrols Tab */}
-        <TabsContent value="patrols" className="space-y-6">
-          {/* Patrol Units Table */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-lg">All Patrol Units</CardTitle>
-                <CardDescription>
-                  {patrols.length} total patrols • {activePatrolsCount} active
-                </CardDescription>
-              </div>
-              <Button onClick={() => setIsAddPatrolOpen(true)} className="gap-2">
-                <Plus className="h-4 w-4" />
-                Add Patrol
-              </Button>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-border">
-                      <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Unit</th>
-                      <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Zone</th>
-                      <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground hidden md:table-cell">Officers</th>
-                      <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground">Status</th>
-                      <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground hidden lg:table-cell">Checkpoints</th>
-                      <th className="text-left py-3 px-4 text-sm font-medium text-muted-foreground hidden lg:table-cell">Type</th>
-                      <th className="text-right py-3 px-4 text-sm font-medium text-muted-foreground">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {patrols.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-8 text-center text-muted-foreground">
-                          No patrols found. Create one to get started.
-                        </td>
-                      </tr>
-                    ) : (
-                      patrols.map((patrol) => {
-                        const isAIGenerated = patrol.patrolNumber.startsWith("AI-")
-                        return (
-                          <tr key={patrol.id} className="border-b border-border last:border-0 hover:bg-muted/50 transition-colors">
-                            <td className="py-3 px-4">
-                              <div className="flex items-center gap-2">
-                                <Car className="h-4 w-4 text-muted-foreground" />
-                                <span className="font-medium text-foreground">{patrol.patrolNumber}</span>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="flex items-center gap-1">
-                                <MapPin className="h-3 w-3 text-muted-foreground" />
-                                <span className="text-foreground">{patrol.zone?.name || "Unassigned"}</span>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 hidden md:table-cell">
-                              <div className="flex items-center gap-1">
-                                <Users className="h-3 w-3 text-muted-foreground" />
-                                <span className="text-muted-foreground text-sm">
-                                  {patrol.officers.length > 0 
-                                    ? patrol.officers.map(o => o.name || o.email).join(", ") 
-                                    : "-"}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4">
-                              <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                                patrol.status === "ACTIVE" ? "bg-success/10 text-success" :
-                                patrol.status === "PAUSED" ? "bg-warning/10 text-warning-foreground" :
-                                patrol.status === "COMPLETED" ? "bg-muted text-muted-foreground" :
-                                "bg-muted text-muted-foreground"
-                              }`}>
-                                {patrol.status}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 hidden lg:table-cell">
-                              <div className="flex items-center gap-2">
-                                <div className="h-2 w-24 rounded-full bg-muted overflow-hidden">
-                                  <div 
-                                    className={`h-full rounded-full ${
-                                      patrol.totalCheckpoints > 0 
-                                        ? (patrol.completedCheckpoints / patrol.totalCheckpoints) >= 0.8 ? "bg-success" :
-                                          (patrol.completedCheckpoints / patrol.totalCheckpoints) >= 0.5 ? "bg-warning" :
-                                          "bg-destructive"
-                                        : "bg-muted"
-                                    }`}
-                                    style={{ 
-                                      width: patrol.totalCheckpoints > 0 
-                                        ? `${(patrol.completedCheckpoints / patrol.totalCheckpoints) * 100}%` 
-                                        : "0%" 
-                                    }}
-                                  />
-                                </div>
-                                <span className="text-xs text-muted-foreground">
-                                  {patrol.completedCheckpoints}/{patrol.totalCheckpoints}
-                                </span>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 hidden lg:table-cell">
-                              {isAIGenerated ? (
-                                <Badge variant="secondary" className="gap-1 text-xs">
-                                  <Brain className="h-3 w-3" />
-                                  AI
-                                </Badge>
-                              ) : (
-                                <Badge variant="outline" className="text-xs">Manual</Badge>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 text-right">
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button variant="ghost" size="icon" className="h-8 w-8">
-                                    <MoreHorizontal className="h-4 w-4" />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "details")}>
-                                    <Eye className="h-4 w-4" /> View Details
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "route")}>
-                                    <Route className="h-4 w-4" /> View Route
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "assign")}>
-                                    <Users className="h-4 w-4" /> Reassign Officers
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem onSelect={() => openPatrol(patrol, "assign")}>
-                                    <MapPin className="h-4 w-4" /> Change Zone
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </td>
-                          </tr>
-                        )
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
+          <Card padding={0}>
+            <CoverageTable zones={zones} patrols={patrols} outlook={outlook} />
           </Card>
+        </VStack>
+      )}
 
-          {/* Shift Schedule */}
-          <div className="grid gap-6 lg:grid-cols-3">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Clock className="h-4 w-4" />
-                  Shift Schedule
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between p-2 rounded bg-success/10">
-                    <span className="text-sm text-foreground">Morning (6AM-2PM)</span>
-                    <span className="text-xs text-success font-medium">
-                      {patrols.filter(p => p.status === "ACTIVE").length} Units
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-2 rounded bg-primary/10">
-                    <span className="text-sm text-foreground">Evening (2PM-10PM)</span>
-                    <span className="text-xs text-primary font-medium">
-                      {patrols.filter(p => p.status === "PAUSED").length} Units
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between p-2 rounded bg-warning/10">
-                    <span className="text-sm text-foreground">Night (10PM-6AM)</span>
-                    <span className="text-xs text-warning-foreground font-medium">
-                      {patrols.filter(p => p.status === "COMPLETED").length} Units
-                    </span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="lg:col-span-2">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">Patrol Intensity by Zone</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {zones.slice(0, 5).map((zone) => {
-                  const patrolCount = getPatrolCountForZone(zone.id)
-                  const coverage = (patrolCount / zone.patrolFreq) * 100
-                  return (
-                    <div key={zone.id} className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm text-foreground truncate">{zone.name}</p>
-                        <span className="text-xs text-muted-foreground">
-                          {patrolCount}/{zone.patrolFreq} patrols
-                        </span>
-                      </div>
-                      <Progress 
-                        value={Math.min(coverage, 100)} 
-                        className={`h-2 ${coverage >= 100 ? "[&>div]:bg-success" : coverage >= 50 ? "[&>div]:bg-warning" : "[&>div]:bg-destructive"}`}
-                      />
-                    </div>
-                  )
-                })}
-              </CardContent>
-            </Card>
-          </div>
-        </TabsContent>
-      </Tabs>
       <PatrolDetailsDialog
-        patrol={dialogPatrol}
-        open={!!dialogPatrol}
-        onOpenChange={(o) => !o && setDialogPatrol(null)}
+        patrol={dialog?.patrol ?? null}
+        open={!!dialog}
+        onOpenChange={(o) => !o && setDialog(null)}
         zones={zones}
         officers={officers}
-        section={dialogSection}
-        onSaved={fetchData}
+        section={dialog?.section}
+        onSaved={load}
       />
-    </div>
+      <NewPatrolDialog open={creating} onOpenChange={setCreating} zones={zones} officers={officers} onCreated={load} />
+      <AlertDialog
+        isOpen={confirmSend}
+        onOpenChange={setConfirmSend}
+        title="Notify all patrol units?"
+        description={`Every officer gets an alert that the plan changed (${activeCount} active patrol${activeCount === 1 ? "" : "s"}).`}
+        actionLabel="Send"
+        onAction={async () => {
+          await sendPlan()
+          setConfirmSend(false)
+        }}
+      />
+    </Page>
+  )
+}
+
+interface SlotRow extends Record<string, unknown> {
+  id: string
+  zone: string
+  level: string
+  risk: number
+  crime: string
+  why: string
+  priority: number
+}
+
+function SlotTable({ rows }: { rows: SlotPrediction[] }) {
+  const data: SlotRow[] = rows.map((p) => ({
+    id: p.zone_id,
+    zone: p.zone_name,
+    level: p.risk_level,
+    risk: p.combined_risk,
+    crime: p.likely_crimes?.[0]?.crime ?? p.predicted_category,
+    why: p.top_driver || "",
+    priority: p.patrol_priority,
+  }))
+  const columns: TableColumn<SlotRow>[] = [
+    { key: "zone", header: "Zone", width: proportional(1, { minWidth: 140 }) },
+    { key: "level", header: "Risk", width: pixel(130), renderCell: (r) => <LevelToken level={r.level} suffix={percent(r.risk)} /> },
+    { key: "crime", header: "Most likely", width: proportional(1, { minWidth: 120 }) },
+    { key: "why", header: "Main reason", width: proportional(2, { minWidth: 220 }), renderCell: (r) => <Text type="supporting">{r.why}</Text> },
+    { key: "priority", header: "Priority", width: pixel(90), align: "end", renderCell: (r) => <Text type="body" hasTabularNumbers>{percent(r.priority)}</Text> },
+  ]
+  return <Table<SlotRow> data={data} columns={columns} idKey="id" density="compact" verticalAlign="top" />
+}
+
+interface PatrolRow extends Record<string, unknown> {
+  id: string
+  patrol: Patrol
+}
+
+function PatrolTable({ patrols, onOpen }: { patrols: Patrol[]; onOpen: (p: Patrol, s: PatrolDialogSection) => void }) {
+  const data: PatrolRow[] = patrols.map((p) => ({ id: p.id, patrol: p }))
+  const columns: TableColumn<PatrolRow>[] = [
+    {
+      key: "number",
+      header: "Patrol",
+      width: proportional(1, { minWidth: 150 }),
+      renderCell: ({ patrol: p }) => (
+        <VStack gap={0}>
+          <Text type="label">{p.patrolNumber}</Text>
+          <Text type="supporting">{(p.routeData as { time_slot?: string; patrolType?: string } | null)?.time_slot ?? (p.routeData as { patrolType?: string } | null)?.patrolType ?? "Manual"}</Text>
+        </VStack>
+      ),
+    },
+    { key: "status", header: "Status", width: pixel(110), renderCell: ({ patrol: p }) => <StatusToken status={p.status} /> },
+    { key: "zone", header: "Zone", width: proportional(1, { minWidth: 120 }), renderCell: ({ patrol: p }) => p.zone?.name ?? "-" },
+    {
+      key: "team",
+      header: "Team",
+      width: proportional(1, { minWidth: 150 }),
+      renderCell: ({ patrol: p }) => (
+        <VStack gap={0}>
+          <Text type="body">{p.leadOfficer?.name ?? "No lead"}</Text>
+          <Text type="supporting">{p.officers.length} officer{p.officers.length === 1 ? "" : "s"}</Text>
+        </VStack>
+      ),
+    },
+    { key: "schedule", header: "Scheduled", width: proportional(1, { minWidth: 140 }), renderCell: ({ patrol: p }) => (p.scheduledStart ? formatDateTime(p.scheduledStart) : "-") },
+    {
+      key: "progress",
+      header: "Stops",
+      width: pixel(130),
+      renderCell: ({ patrol: p }) => (
+        <VStack gap={1}>
+          <Text type="supporting" hasTabularNumbers>{p.completedCheckpoints} of {p.totalCheckpoints || 0}</Text>
+          <ProgressBar label="Stops visited" isLabelHidden value={p.totalCheckpoints ? (p.completedCheckpoints / p.totalCheckpoints) * 100 : 0} />
+        </VStack>
+      ),
+    },
+    {
+      key: "actions",
+      header: "",
+      width: pixel(56),
+      align: "end",
+      renderCell: ({ patrol: p }) => (
+        <MoreMenu
+          label={`Actions for ${p.patrolNumber}`}
+          alignment="end"
+          items={[
+            { id: "details", label: "Details and why", onClick: () => onOpen(p, "details") },
+            { id: "route", label: "Route map", onClick: () => onOpen(p, "route") },
+            { id: "assign", label: "Assign officers", onClick: () => onOpen(p, "assign") },
+          ]}
+        />
+      ),
+    },
+  ]
+  return <Table<PatrolRow> data={data} columns={columns} idKey="id" hasHover density="balanced" />
+}
+
+interface CoverageRow extends Record<string, unknown> {
+  id: string
+  zone: string
+  level: string
+  risk: number
+  time: string
+  patrols: number
+  officers: number
+  reason: string
+}
+
+function CoverageTable({ zones, patrols, outlook }: { zones: Zone[]; patrols: Patrol[]; outlook: Outlook | null }) {
+  const byZone = new Map((outlook?.zones ?? []).map((z) => [z.zoneId, z]))
+  const data: CoverageRow[] = zones
+    .map((z) => {
+      const active = patrols.filter((p) => p.status === "ACTIVE" && p.zoneId === z.id)
+      const o = byZone.get(z.id)
+      return {
+        id: z.id,
+        zone: z.name,
+        level: o?.riskLevel ?? "Low",
+        risk: o?.combinedRisk ?? 0,
+        time: o?.time ?? "-",
+        patrols: active.length,
+        officers: new Set(active.flatMap((p) => p.officers.map((x) => x.id))).size,
+        reason: o?.drivers.find((d) => d.effect === "up")?.detail ?? "",
+      }
+    })
+    .sort((a, b) => b.risk - a.risk)
+  const columns: TableColumn<CoverageRow>[] = [
+    { key: "zone", header: "Zone", width: proportional(1, { minWidth: 140 }) },
+    { key: "level", header: "Next 4 h", width: pixel(140), renderCell: (r) => <LevelToken level={r.level} suffix={percent(r.risk)} /> },
+    { key: "time", header: "Peak", width: pixel(80) },
+    {
+      key: "patrols",
+      header: "Active patrols",
+      width: pixel(140),
+      renderCell: (r) =>
+        r.patrols ? (
+          <Text type="body">{r.patrols} ({r.officers} officer{r.officers === 1 ? "" : "s"})</Text>
+        ) : (
+          <Token label="None" color={r.level === "High" || r.level === "Critical" ? "red" : "gray"} size="sm" />
+        ),
+    },
+    { key: "reason", header: "Main reason", width: proportional(2, { minWidth: 220 }), renderCell: (r) => <Text type="supporting">{r.reason}</Text> },
+  ]
+  return (
+    <VStack gap={2}>
+      <Table<CoverageRow> data={data} columns={columns} idKey="id" density="compact" verticalAlign="top" />
+      <BasisNote>Risk is the highest hourly forecast in the next four hours. A zone counts as covered when it has an active patrol.</BasisNote>
+    </VStack>
+  )
+}
+
+function NewPatrolDialog({
+  open,
+  onOpenChange,
+  zones,
+  officers,
+  onCreated,
+}: {
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  zones: Zone[]
+  officers: PoliceOfficer[]
+  onCreated: () => void
+}) {
+  const [zoneId, setZoneId] = useState("")
+  const [team, setTeam] = useState<string[]>([])
+  const [day, setDay] = useState<ISODateString | undefined>(todayLocal())
+  const [time, setTime] = useState<ISOTimeString | undefined>(undefined)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setZoneId("")
+      setTeam([])
+      setDay(todayLocal())
+      setTime(undefined)
+    }
+  }, [open])
+
+  const submit = async () => {
+    if (!zoneId) return toast.error("Choose a zone.")
+    setSaving(true)
+    try {
+      const p = await patrolsAPI.create({
+        zoneId,
+        officerIds: team,
+        leadOfficerId: team[0],
+        scheduledStart: day && time ? `${day}T${time.slice(0, 5)}` : undefined,
+      })
+      toast.success(`Patrol ${p.patrolNumber} created`)
+      onOpenChange(false)
+      onCreated()
+    } catch (err) {
+      toast.error(errorMessage(err, "Could not create the patrol."))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const active = officers.filter((o) => o.status === "ACTIVE")
+  return (
+    <Dialog isOpen={open} onOpenChange={onOpenChange} width={520} purpose="form">
+      <DialogHeader title="New patrol" subtitle="For AI-planned routes with stops on hotspots, use Plan the day or the Hotspots page." onOpenChange={onOpenChange} />
+      <VStack gap={4}>
+        <Selector label="Zone" value={zoneId} onChange={setZoneId} hasSearch placeholder="Choose a zone" options={zones.map((z) => ({ value: z.id, label: z.name }))} />
+        <MultiSelector
+          label="Officers"
+          description="The first officer you pick leads the patrol."
+          options={active.map((o) => ({ value: o.id, label: o.name || o.email }))}
+          value={team}
+          onChange={setTeam}
+          triggerDisplay="badges"
+          hasSearch
+          isOptional
+        />
+        <HStack gap={3} wrap="wrap">
+          <DateInput label="Start date" value={day} onChange={setDay} isOptional />
+          <TimeInput label="Start time" value={time} onChange={setTime} isOptional hourFormat="24h" />
+        </HStack>
+        <HStack gap={2} hAlign="end">
+          <Button label="Cancel" variant="secondary" onClick={() => onOpenChange(false)} />
+          <Button label="Create patrol" variant="primary" isLoading={saving} onClick={submit} />
+        </HStack>
+      </VStack>
+    </Dialog>
   )
 }

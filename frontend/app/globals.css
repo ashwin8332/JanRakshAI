@@ -1,190 +1,156 @@
-@import 'tailwindcss';
-@import 'tw-animate-css';
+/*
+ * Cascade-layer order (must stay the first rule in this file, and this file must be the
+ * first stylesheet the root layout imports). Reset lowest, Tailwind preflight above it,
+ * Astryx component and theme styles in the middle, Tailwind utilities last.
+ */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 
-:root {
-  --background: oklch(0.985 0.005 265);
-  --foreground: oklch(0.13 0.03 265);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.13 0.03 265);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.13 0.03 265);
-  --primary: oklch(0.50 0.18 265);
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.96 0.01 265);
-  --secondary-foreground: oklch(0.25 0.03 265);
-  --muted: oklch(0.96 0.01 265);
-  --muted-foreground: oklch(0.45 0.02 265);
-  --accent: oklch(0.55 0.16 265);
-  --accent-foreground: oklch(0.98 0 0);
-  --destructive: oklch(0.55 0.22 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.90 0.02 265);
-  --input: oklch(0.90 0.02 265);
-  --ring: oklch(0.50 0.18 265);
-  --chart-1: oklch(0.50 0.18 265);
-  --chart-2: oklch(0.60 0.15 290);
-  --chart-3: oklch(0.72 0.16 165);
-  --chart-4: oklch(0.70 0.18 50);
-  --chart-5: oklch(0.55 0.15 330);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.97 0.008 265);
-  --sidebar-foreground: oklch(0.18 0.03 265);
-  --sidebar-primary: oklch(0.50 0.18 265);
-  --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.94 0.015 265);
-  --sidebar-accent-foreground: oklch(0.18 0.03 265);
-  --sidebar-border: oklch(0.90 0.02 265);
-  --sidebar-ring: oklch(0.50 0.18 265);
-  --warning: oklch(0.78 0.14 75);
-  --warning-foreground: oklch(0.25 0.05 75);
-  --success: oklch(0.65 0.16 155);
-  --success-foreground: oklch(0.98 0 0);
-}
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/theme.css";
+@import "@astryxdesign/core/tailwind-theme.css";
+@import "tailwindcss/utilities.css" layer(utilities);
 
-/* ─── Dark theme: matches home page slate-950 / indigo / orange palette ─── */
-.dark {
-  --background: oklch(0.08 0.015 265);      /* slate-950 */
-  --foreground: oklch(0.97 0.005 265);       /* near-white */
-  --card: oklch(0.13 0.018 265);             /* slate-900 */
-  --card-foreground: oklch(0.97 0.005 265);
-  --popover: oklch(0.13 0.018 265);
-  --popover-foreground: oklch(0.97 0.005 265);
-  --primary: oklch(0.55 0.20 265);           /* indigo-500 */
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.18 0.018 265);        /* slate-800 */
-  --secondary-foreground: oklch(0.85 0.005 265);
-  --muted: oklch(0.18 0.018 265);
-  --muted-foreground: oklch(0.56 0.01 265);  /* white/50 equivalent */
-  --accent: oklch(0.55 0.20 265);
-  --accent-foreground: oklch(0.98 0 0);
-  --destructive: oklch(0.50 0.22 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.22 0.018 265);           /* white/10 equivalent */
-  --input: oklch(0.18 0.018 265);
-  --ring: oklch(0.55 0.20 265);
-  --chart-1: oklch(0.55 0.20 265);
-  --chart-2: oklch(0.65 0.17 40);            /* orange */
-  --chart-3: oklch(0.70 0.16 165);
-  --chart-4: oklch(0.72 0.18 50);
-  --chart-5: oklch(0.58 0.16 330);
-  --sidebar: oklch(0.11 0.016 265);          /* slightly lighter than bg */
-  --sidebar-foreground: oklch(0.80 0.01 265);
-  --sidebar-primary: oklch(0.55 0.20 265);
-  --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.18 0.018 265);
-  --sidebar-accent-foreground: oklch(0.90 0.005 265);
-  --sidebar-border: oklch(0.22 0.018 265);
-  --sidebar-ring: oklch(0.55 0.20 265);
-  --warning: oklch(0.75 0.16 75);
-  --warning-foreground: oklch(0.97 0.005 265);
-  --success: oklch(0.60 0.16 155);
-  --success-foreground: oklch(0.97 0.005 265);
-}
+/* Tailwind `dark:` follows the Astryx color mode on <html data-theme>. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+/* App-level styles built only from Astryx tokens. Unlayered on purpose: they must beat
+   Leaflet's own (unlayered) stylesheet for the map chrome. */
 
-
-@theme inline {
-  --font-sans: 'Inter', 'Inter Fallback', system-ui, sans-serif;
-  --font-mono: 'Geist Mono', 'Geist Mono Fallback', monospace;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
-  --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
-}
-
-@layer base {
-  * {
-    @apply border-border outline-ring/50;
+  :root {
+    --jr-map-tile-filter: none;
   }
+  [data-theme="dark"] {
+    --jr-map-tile-filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+  }
+
+  html,
   body {
-    @apply bg-background text-foreground;
+    background: var(--color-background-body);
+    color: var(--color-text-primary);
+  }
+
+  /* ── Leaflet, themed with Astryx tokens ─────────────────────────────── */
+  .leaflet-container {
+    background: var(--color-background-muted);
+    font-family: var(--font-family-body);
+  }
+  .leaflet-tile-pane {
+    filter: var(--jr-map-tile-filter);
+  }
+  .leaflet-popup-content-wrapper,
+  .leaflet-popup-tip {
+    background: var(--color-background-popover);
+    color: var(--color-text-primary);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-high);
+  }
+  .leaflet-popup-content {
+    margin: var(--spacing-3) var(--spacing-3);
+  }
+  .leaflet-container a.leaflet-popup-close-button {
+    color: var(--color-text-secondary);
+  }
+  .leaflet-tooltip {
+    background: var(--color-background-popover);
+    color: var(--color-text-primary);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-low);
+  }
+  .leaflet-bar a,
+  .leaflet-control-zoom a {
+    background: var(--color-background-surface);
+    color: var(--color-text-primary);
+    border-color: var(--color-border);
+  }
+  .leaflet-control-attribution {
+    background: var(--color-background-surface);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-2xs);
+  }
+  .leaflet-control-attribution a {
+    color: var(--color-text-secondary);
+  }
+  .jr-zone-label {
+    background: var(--color-background-surface);
+    color: var(--color-text-primary);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-full);
+    padding: 1px 8px;
+    font-size: var(--font-size-2xs);
+    font-weight: var(--font-weight-semibold);
+    box-shadow: var(--shadow-low);
+    white-space: nowrap;
+  }
+  .jr-zone-label::before {
+    display: none;
+  }
+  .jr-labels-off .jr-zone-label {
+    display: none;
+  }
+  .jr-num-marker {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-full);
+    border: 2px solid #ffffff;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: var(--font-weight-bold);
+    box-shadow: var(--shadow-med);
+  }
+  .jr-popup {
+    min-width: 180px;
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+  }
+  .jr-popup-title {
+    font-weight: var(--font-weight-semibold);
+    color: var(--color-text-primary);
+  }
+  .jr-popup-subtitle {
+    color: var(--color-text-secondary);
+    margin-bottom: var(--spacing-1);
+  }
+  .jr-popup-badge {
+    display: inline-block;
+    margin: 2px 0 6px;
+    padding: 1px 8px;
+    border: 1px solid;
+    border-radius: var(--radius-full);
+    font-size: var(--font-size-2xs);
+    font-weight: var(--font-weight-semibold);
+  }
+  .jr-popup-row {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--spacing-3);
+    color: var(--color-text-secondary);
+  }
+  .jr-popup-row strong {
+    color: var(--color-text-primary);
+    font-weight: var(--font-weight-semibold);
+  }
+
+/* Landing page greeting strip: slow, continuous; still for people who prefer less motion */
+@keyframes jr-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.jr-marquee-track {
+  animation: jr-marquee 40s linear infinite;
+}
+.jr-marquee:hover .jr-marquee-track {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jr-marquee-track {
+    animation: none;
+    flex-wrap: wrap;
+    width: auto;
   }
 }
-
-/* ── Leaflet map theming (dark) ───────────────────────────────────────── */
-.leaflet-container {
-  background: var(--muted);
-  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
-}
-.leaflet-popup-content-wrapper,
-.leaflet-popup-tip {
-  background: rgba(15, 23, 42, 0.96);
-  color: #e2e8f0;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-}
-.leaflet-popup-content { margin: 12px 14px; }
-.leaflet-container a.leaflet-popup-close-button { color: #94a3b8; }
-.leaflet-tooltip {
-  background: rgba(15, 23, 42, 0.95);
-  color: #e2e8f0;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-}
-.leaflet-control-zoom a {
-  background: rgba(15, 23, 42, 0.9) !important;
-  color: #e2e8f0 !important;
-  border-color: rgba(148, 163, 184, 0.25) !important;
-}
-.leaflet-control-attribution {
-  background: rgba(2, 6, 23, 0.7) !important;
-  color: #94a3b8 !important;
-  font-size: 10px;
-}
-.leaflet-control-attribution a { color: #cbd5e1 !important; }
-.jr-popup { min-width: 180px; font-size: 12px; line-height: 1.4; }
-.jr-popup-title { font-weight: 600; font-size: 13px; color: #f8fafc; }
-.jr-popup-subtitle { color: #94a3b8; margin-bottom: 6px; }
-.jr-popup-badge {
-  display: inline-block; margin: 2px 0 6px; padding: 1px 8px; border: 1px solid; border-radius: 999px;
-  font-size: 11px; font-weight: 600;
-}
-.jr-popup-row { display: flex; justify-content: space-between; gap: 12px; color: #94a3b8; }
-.jr-popup-row strong { color: #e2e8f0; font-weight: 600; }
-
-/* Dark mode: invert the light basemap (tiles only; data layers keep their colours) */
-.jr-map-dark .leaflet-tile-pane {
-  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
-}
-.jr-map-dark .leaflet-container {
-  background: #0b0f19;
-}
-
-/* Soft glow behind public page heroes (theme aware) */
-:root { --hero-glow-1: rgba(79, 70, 229, 0.12); }
-.dark { --hero-glow-1: rgba(99, 102, 241, 0.22); }
