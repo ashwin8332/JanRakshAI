@@ -13,8 +13,7 @@ and CCTV gaps, planned events, field reports), so officers can check the
 reasoning instead of trusting a black box.
 
 It runs on Vercel with **no external API keys** and works out of the box in
-demo mode. The interface is built with Meta's open-source
-[Astryx](https://github.com/meta/astryx) design system (Neutral theme).
+demo mode.
 
 ---
 
