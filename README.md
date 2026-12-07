@@ -56,6 +56,9 @@ demo mode.
 - Route map with checkpoints, field FIR filing with GPS and up to 3 photos (taken with the camera or chosen from the gallery), alerts with acknowledgement, patrol history.
 - Body camera: uses the device camera (rear camera preferred) to record video clips and take time-stamped snapshots. Clips stay on the device until you download them, and the command center sees when a unit is recording. Clear messages explain what to do if camera access is blocked.
 
+**Mobile app for patrol units (React Native)**
+- A native Android and iOS app in [`mobile/`](mobile/README.md), built with React Native and Expo. It covers SOS, the current patrol with check-in and GPS location sharing, zone risk with its reasons, a native route map with walking directions, field FIRs with camera photos and GPS, alerts, patrol history and the multilingual assistant. It uses the same backend as the web app.
+
 **For everyone**
 - Multilingual assistant in English, Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu and Assamese, with voice input and read-aloud. Staff can ask for a shift briefing, coverage gaps, any zone by name, complaints, FIRs or alerts; answers come from live data and link to the right page.
 - Light and dark themes that follow the device setting.
@@ -341,6 +344,10 @@ backend/
   dataset/              Model, features, artifacts, zones, crime dataset
   scripts/              Offline artifact builder
   tests/                pytest suite
+mobile/                 React Native (Expo) patrol app; see mobile/README.md
+  src/app/              Screens: sign in, shift, route, field FIR, alerts,
+                        history, assistant
+  src/lib/              API client, secure session storage, hooks
 frontend/
   app/                  Pages: public site, /login, /admin/*, /patrol/*
   components/           App shell, city map, assistant widget, UI kit

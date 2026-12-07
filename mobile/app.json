@@ -1,0 +1,59 @@
+{
+  "expo": {
+    "name": "JanRakshAI Patrol",
+    "slug": "janrakshai-patrol",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.janrakshai.patrol",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "JanRakshAI shares your location with the command center during a patrol and tags field FIRs with GPS.",
+        "NSCameraUsageDescription": "JanRakshAI uses the camera to photograph evidence for field FIRs.",
+        "NSPhotoLibraryUsageDescription": "JanRakshAI lets you attach evidence photos from your gallery to field FIRs."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "ai.janrakshai.patrol",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "JanRakshAI shares your location with the command center during a patrol and tags field FIRs with GPS."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "JanRakshAI uses the camera to photograph evidence for field FIRs.",
+          "photosPermission": "JanRakshAI lets you attach evidence photos from your gallery to field FIRs."
+        }
+      ]
+    ],
+    "scheme": "janrakshai",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
